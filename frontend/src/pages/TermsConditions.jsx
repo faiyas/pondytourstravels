@@ -4,7 +4,7 @@ import Footer from "../components/Footer";
 import ScrollToTop from "../components/ScrollToTop";
 import WhatsAppFloat from "../components/WhatsAppFloat";
 import SEO from "../components/SEO";
-import { FileText, ArrowLeft, ShieldAlert, Award, Compass, DollarSign } from "lucide-react";
+import { FileText, ArrowLeft, ShieldAlert, Award, Compass, IndianRupee } from "lucide-react";
 import { Link } from "react-router-dom";
 
 export default function TermsConditions() {
@@ -23,7 +23,7 @@ export default function TermsConditions() {
       ],
     },
     {
-      icon: DollarSign,
+      icon: IndianRupee,
       title: "Driver Allowance",
       items: [
         "Sedan / Hatchback vehicles: ₹400/- daily driver allowance.",

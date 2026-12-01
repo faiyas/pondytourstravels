@@ -47,7 +47,7 @@ import {
   AlertCircle,
   X,
   Save,
-  DollarSign,
+  IndianRupee,
   UserCheck,
   Plus,
   Trash2,
@@ -876,7 +876,7 @@ Have a pleasant and safe journey with us!
               { id: "bookings", label: "Bookings & Dispatch", icon: Car, count: stats.pendingBookings },
               { id: "drivers", label: "Drivers", icon: UserCheck, count: drivers.length },
               { id: "vehicles", label: "Vehicles", icon: Layers, count: vehicles.length },
-              { id: "pricing", label: "Vehicle Pricing", icon: DollarSign },
+              { id: "pricing", label: "Vehicle Pricing", icon: IndianRupee },
               { id: "reports", label: "Reports", icon: BarChart3 },
               { id: "settings", label: "AI & Settings", icon: Settings },
             ].map((tab) => {
