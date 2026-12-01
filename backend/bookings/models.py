@@ -35,6 +35,19 @@ class Driver(models.Model):
     insurance_expiry = models.DateField(null=True, blank=True)
     fitness_expiry = models.DateField(null=True, blank=True)
 
+    # Optimized Base64 Vehicle Photos & KYC Documents (e.g. data:image/jpeg;base64,...)
+    vehicle_front_photo = models.TextField(blank=True, null=True)
+    vehicle_interior_photo = models.TextField(blank=True, null=True)
+    rc_document = models.TextField(blank=True, null=True)
+    insurance_document = models.TextField(blank=True, null=True)
+    license_document = models.TextField(blank=True, null=True)
+
+    # AI Vehicle & Document Verification (NVIDIA NIM Vision Analyzer)
+    ai_verification_status = models.CharField(max_length=20, default='not_run')  # not_run | verified | flagged | error
+    ai_verification_score = models.IntegerField(null=True, blank=True)
+    ai_verification_report = models.JSONField(default=dict, blank=True)
+    ai_verified_at = models.DateTimeField(null=True, blank=True)
+
     # Onboarding Status & Admin Review
     onboarding_step = models.IntegerField(default=1)
     documents_approved = models.BooleanField(default=False)

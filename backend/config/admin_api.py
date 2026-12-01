@@ -11,8 +11,11 @@ import datetime
 
 from leads.models import Lead
 from bookings.models import Booking, Driver, Vehicle
+from bookings.driver_auth_api import serialize_driver_kyc_meta
+from bookings.nvidia_ai_verifier import verify_driver_vehicle_with_nvidia, get_nvidia_config
 from pricing.models import VehiclePricing
 from analytics.models import AnalyticsEvent
+from website_cms.models import SiteSetting
 
 DEFAULT_DRIVERS = [
     {
@@ -532,6 +535,7 @@ def admin_drivers_manage(request):
                     'rating': float(d.rating),
                     'totalTrips': d.total_trips,
                     'createdAt': d.created_at.isoformat(),
+                    **serialize_driver_kyc_meta(d),
                 })
             return Response({'drivers': data})
         except Exception:
@@ -594,6 +598,29 @@ def admin_driver_detail(request, pk):
 
     driver.save()
     return Response({'success': True, 'driverId': driver.id})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def admin_driver_ai_verify(request, pk):
+    """
+    Trigger NVIDIA NIM AI Vision verification across a driver's uploaded vehicle photos and KYC documents.
+    """
+    driver = Driver.objects.filter(pk=pk).first()
+    if not driver:
+        return Response({'success': False, 'error': 'Driver not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    result = verify_driver_vehicle_with_nvidia(driver)
+    return Response({
+        'success': result.get('success', False),
+        'driverId': driver.id,
+        'aiVerificationStatus': driver.ai_verification_status,
+        'aiVerificationScore': driver.ai_verification_score,
+        'aiVerificationReport': driver.ai_verification_report,
+        'aiVerifiedAt': driver.ai_verified_at.isoformat() if driver.ai_verified_at else None,
+        'error': result.get('report', {}).get('error') if not result.get('success') else None,
+    })
 
 
 # ============================================================================
@@ -773,6 +800,65 @@ def admin_reports_data(request):
         'topRoutes': top_routes,
         'driverStats': driver_stats,
     })
+
+
+@api_view(['GET', 'PATCH'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def admin_settings_manage(request):
+    """
+    Get or update Admin settings, including NVIDIA NIM AI Vision API key and model.
+    Never returns raw API key in GET response — only masked preview + configured flag.
+    """
+    setting, _ = SiteSetting.objects.get_or_create(pk=1)
+
+    if request.method == 'GET':
+        active_key, active_model, _ = get_nvidia_config()
+        masked = ""
+        if active_key:
+            masked = f"{active_key[:8]}••••{active_key[-4:]}" if len(active_key) > 12 else "••••Configured"
+        return Response({
+            'success': True,
+            'hasNvidiaApiKey': bool(active_key),
+            'nvidiaApiKeyMasked': masked,
+            'nvidiaVisionModel': active_model,
+            'contactPhone': setting.contact_phone,
+            'contactWhatsapp': setting.contact_whatsapp,
+            'officeAddress': setting.office_address,
+        })
+
+    data = request.data
+    if 'nvidiaApiKey' in data:
+        new_key = (data.get('nvidiaApiKey') or '').strip()
+        # Allow clearing if empty string explicitly sent with clear flag, or update when provided
+        if new_key:
+            setting.nvidia_api_key = new_key
+        elif data.get('clearNvidiaApiKey'):
+            setting.nvidia_api_key = ''
+
+    if 'nvidiaVisionModel' in data and (data.get('nvidiaVisionModel') or '').strip():
+        setting.nvidia_vision_model = data['nvidiaVisionModel'].strip()
+
+    if 'contactPhone' in data and (data.get('contactPhone') or '').strip():
+        setting.contact_phone = data['contactPhone'].strip()
+    if 'contactWhatsapp' in data and (data.get('contactWhatsapp') or '').strip():
+        setting.contact_whatsapp = data['contactWhatsapp'].strip()
+    if 'officeAddress' in data and (data.get('officeAddress') or '').strip():
+        setting.office_address = data['officeAddress'].strip()
+
+    setting.save()
+
+    active_key, active_model, _ = get_nvidia_config()
+    masked = f"{active_key[:8]}••••{active_key[-4:]}" if active_key and len(active_key) > 12 else ("••••Configured" if active_key else "")
+
+    return Response({
+        'success': True,
+        'message': 'Admin AI & site settings updated successfully.',
+        'hasNvidiaApiKey': bool(active_key),
+        'nvidiaApiKeyMasked': masked,
+        'nvidiaVisionModel': active_model,
+    })
+
 
 
 

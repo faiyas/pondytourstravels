@@ -17,6 +17,9 @@ import {
   createAdminDriver,
   updateAdminDriver,
   deleteAdminDriver,
+  runAdminDriverAiVerify,
+  fetchAdminSettings,
+  updateAdminSettings,
   fetchAdminVehicles,
   createAdminVehicle,
   updateAdminVehicle,
@@ -62,6 +65,13 @@ import {
   Activity,
   CheckCircle,
   Clock3,
+  Sparkles,
+  Camera,
+  AlertTriangle,
+  Settings,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 // Helpers for numeric rounding & WhatsApp formatting
@@ -129,6 +139,7 @@ export default function AdminDashboard() {
   const [reviewingDriver, setReviewingDriver] = useState(null);
   const [reviewNotes, setReviewNotes] = useState("");
   const [savingReview, setSavingReview] = useState(false);
+  const [runningAiVerify, setRunningAiVerify] = useState(false);
   const [newDriver, setNewDriver] = useState({
     name: "",
     phone: "",
@@ -163,6 +174,20 @@ export default function AdminDashboard() {
   // 7. Reports State
   const [reportsData, setReportsData] = useState(null);
   const [loadingReports, setLoadingReports] = useState(false);
+
+  // 8. Admin AI & Settings State
+  const [aiSettings, setAiSettings] = useState({
+    hasNvidiaApiKey: false,
+    nvidiaApiKeyMasked: "",
+    nvidiaVisionModel: "meta/llama-3.2-11b-vision-instruct",
+    contactPhone: "+91 63740 70342",
+    contactWhatsapp: "+91 63740 70342",
+    officeAddress: "",
+  });
+  const [nvidiaApiKeyInput, setNvidiaApiKeyInput] = useState("");
+  const [showApiKeyInput, setShowApiKeyInput] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState(null); // { label, url }
 
   // Auth Guard
   useEffect(() => {
@@ -233,6 +258,20 @@ export default function AdminDashboard() {
     setLoadingReports(false);
   }, []);
 
+  const loadSettings = useCallback(async () => {
+    const res = await fetchAdminSettings();
+    if (res && res.success) {
+      setAiSettings({
+        hasNvidiaApiKey: Boolean(res.hasNvidiaApiKey),
+        nvidiaApiKeyMasked: res.nvidiaApiKeyMasked || "",
+        nvidiaVisionModel: res.nvidiaVisionModel || "meta/llama-3.2-11b-vision-instruct",
+        contactPhone: res.contactPhone || "+91 63740 70342",
+        contactWhatsapp: res.contactWhatsapp || "+91 63740 70342",
+        officeAddress: res.officeAddress || "",
+      });
+    }
+  }, []);
+
   useEffect(() => {
     if (isAdminLoggedIn()) {
       loadStats();
@@ -241,15 +280,19 @@ export default function AdminDashboard() {
         loadBookings();
         loadDrivers();
       }
-      if (activeTab === "drivers") loadDrivers();
+      if (activeTab === "drivers") {
+        loadDrivers();
+        loadSettings();
+      }
       if (activeTab === "vehicles") {
         loadVehicles();
         loadDrivers();
       }
       if (activeTab === "pricing") loadPricing();
       if (activeTab === "reports") loadReports();
+      if (activeTab === "settings") loadSettings();
     }
-  }, [activeTab, loadStats, loadLeads, loadBookings, loadDrivers, loadVehicles, loadPricing, loadReports]);
+  }, [activeTab, loadStats, loadLeads, loadBookings, loadDrivers, loadVehicles, loadPricing, loadReports, loadSettings]);
 
   // General Handlers
   const handleLogout = () => {
@@ -549,6 +592,74 @@ Have a pleasant and safe journey with us!
     setSavingReview(false);
   };
 
+  const handleRunAiVerification = async (driverId) => {
+    setRunningAiVerify(true);
+    const res = await runAdminDriverAiVerify(driverId);
+    if (res.success) {
+      toast.success(
+        `AI Verification completed: ${(res.aiVerificationStatus || "").toUpperCase()} (${res.aiVerificationScore ?? 0}/100)`
+      );
+      const updatedFields = {
+        aiVerificationStatus: res.aiVerificationStatus,
+        aiVerificationScore: res.aiVerificationScore,
+        aiVerificationReport: res.aiVerificationReport,
+        aiVerifiedAt: res.aiVerifiedAt,
+      };
+      setReviewingDriver((prev) => (prev && prev.id === driverId ? { ...prev, ...updatedFields } : prev));
+      setDrivers((prev) => prev.map((d) => (d.id === driverId ? { ...d, ...updatedFields } : d)));
+    } else {
+      const updatedFields = {
+        aiVerificationStatus: res.aiVerificationStatus || "error",
+        aiVerificationScore: res.aiVerificationScore ?? null,
+        aiVerificationReport: res.aiVerificationReport || { summary: res.error },
+      };
+      setReviewingDriver((prev) => (prev && prev.id === driverId ? { ...prev, ...updatedFields } : prev));
+      toast.error(res.error || res.aiVerificationReport?.summary || "AI verification failed");
+    }
+    setRunningAiVerify(false);
+  };
+
+  const handleSaveAiSettings = async (e) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    const payload = {
+      nvidiaVisionModel: aiSettings.nvidiaVisionModel,
+      contactPhone: aiSettings.contactPhone,
+      contactWhatsapp: aiSettings.contactWhatsapp,
+      officeAddress: aiSettings.officeAddress,
+    };
+    if (nvidiaApiKeyInput.trim()) {
+      payload.nvidiaApiKey = nvidiaApiKeyInput.trim();
+    }
+    const res = await updateAdminSettings(payload);
+    if (res.success) {
+      toast.success(res.message || "AI & Portal settings saved!");
+      setNvidiaApiKeyInput("");
+      setAiSettings((prev) => ({
+        ...prev,
+        hasNvidiaApiKey: Boolean(res.hasNvidiaApiKey),
+        nvidiaApiKeyMasked: res.nvidiaApiKeyMasked || "",
+        nvidiaVisionModel: res.nvidiaVisionModel || prev.nvidiaVisionModel,
+      }));
+    } else {
+      toast.error(res.error || "Failed to save settings");
+    }
+    setSavingSettings(false);
+  };
+
+  const handleClearNvidiaKey = async () => {
+    if (!window.confirm("Remove the saved NVIDIA API key from the backend?")) return;
+    setSavingSettings(true);
+    const res = await updateAdminSettings({ nvidiaApiKey: "", clearNvidiaApiKey: true });
+    if (res.success) {
+      toast.success("NVIDIA API key removed");
+      setAiSettings((prev) => ({ ...prev, hasNvidiaApiKey: false, nvidiaApiKeyMasked: "" }));
+    } else {
+      toast.error(res.error || "Failed to remove key");
+    }
+    setSavingSettings(false);
+  };
+
   // Vehicle Management Handlers
   const handleCreateVehicle = async (e) => {
     e.preventDefault();
@@ -767,6 +878,7 @@ Have a pleasant and safe journey with us!
               { id: "vehicles", label: "Vehicles", icon: Layers, count: vehicles.length },
               { id: "pricing", label: "Vehicle Pricing", icon: DollarSign },
               { id: "reports", label: "Reports", icon: BarChart3 },
+              { id: "settings", label: "AI & Settings", icon: Settings },
             ].map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -1310,6 +1422,26 @@ Have a pleasant and safe journey with us!
                             <span className="text-muted-foreground">Trips Completed:</span>
                             <span className="font-black text-primary">{d.totalTrips || 0} journeys</span>
                           </div>
+                          {d.aiVerificationStatus && d.aiVerificationStatus !== "not_run" && (
+                            <div className="flex justify-between pt-1 border-t border-border/40">
+                              <span className="text-muted-foreground flex items-center gap-1">
+                                <Sparkles className="w-3 h-3 text-primary" />
+                                <span>AI Check:</span>
+                              </span>
+                              <span
+                                className={`font-black ${
+                                  d.aiVerificationStatus === "verified"
+                                    ? "text-green-600"
+                                    : d.aiVerificationStatus === "flagged"
+                                    ? "text-amber-600"
+                                    : "text-destructive"
+                                }`}
+                              >
+                                {d.aiVerificationStatus.toUpperCase()}
+                                {d.aiVerificationScore != null ? ` (${d.aiVerificationScore}%)` : ""}
+                              </span>
+                            </div>
+                          )}
                         </div>
 
                         {/* Documents & Verification status */}
@@ -1742,6 +1874,147 @@ Have a pleasant and safe journey with us!
                   </tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 7: AI VEHICLE VERIFICATION & PORTAL SETTINGS               */}
+        {/* ============================================================== */}
+        {activeTab === "settings" && (
+          <div className="max-w-2xl mx-auto space-y-5 animate-fade-in">
+            <div className="bg-card border border-border rounded-3xl p-5 sm:p-7 shadow-card space-y-5">
+              <div className="flex items-start justify-between gap-3 pb-4 border-b border-border">
+                <div>
+                  <h2 className="text-base sm:text-lg font-black text-foreground flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-primary" />
+                    <span>NVIDIA Free AI API Settings</span>
+                  </h2>
+                  <p className="text-xs text-muted-foreground font-medium mt-0.5">
+                    Configure your free NVIDIA NIM API key (from <span className="font-bold text-foreground">build.nvidia.com</span>) to automatically inspect driver vehicle photos, yellow plates, RC, Insurance & DL.
+                  </p>
+                </div>
+                <span
+                  className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
+                    aiSettings.hasNvidiaApiKey
+                      ? "bg-green-500/15 text-green-700"
+                      : "bg-amber-500/15 text-amber-700"
+                  }`}
+                >
+                  {aiSettings.hasNvidiaApiKey ? "Connected ✅" : "Not Set"}
+                </span>
+              </div>
+
+              <form onSubmit={handleSaveAiSettings} className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-black uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 text-primary" />
+                      <span>NVIDIA NIM API Key</span>
+                    </label>
+                    {aiSettings.hasNvidiaApiKey && (
+                      <span className="text-[11px] font-mono font-bold text-green-600">
+                        Active: {aiSettings.nvidiaApiKeyMasked}
+                      </span>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showApiKeyInput ? "text" : "password"}
+                      placeholder={
+                        aiSettings.hasNvidiaApiKey
+                          ? "Enter a new nvapi-... key to replace existing key"
+                          : "Paste your nvapi-... key from build.nvidia.com"
+                      }
+                      value={nvidiaApiKeyInput}
+                      onChange={(e) => setNvidiaApiKeyInput(e.target.value)}
+                      className="w-full pl-3.5 pr-10 py-2.5 bg-background border border-border rounded-xl text-xs sm:text-sm font-mono font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowApiKeyInput((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      title={showApiKeyInput ? "Hide key" : "Show key"}
+                    >
+                      {showApiKeyInput ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Stored securely in PostgreSQL. Never exposed back in plaintext after saving.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground mb-1">
+                    NVIDIA Vision Model
+                  </label>
+                  <select
+                    value={aiSettings.nvidiaVisionModel}
+                    onChange={(e) => setAiSettings({ ...aiSettings, nvidiaVisionModel: e.target.value })}
+                    className="w-full px-3 py-2.5 bg-background border border-border rounded-xl text-xs sm:text-sm font-bold text-foreground"
+                  >
+                    <option value="meta/llama-3.2-11b-vision-instruct">
+                      meta/llama-3.2-11b-vision-instruct (Fast & Recommended)
+                    </option>
+                    <option value="meta/llama-3.2-90b-vision-instruct">
+                      meta/llama-3.2-90b-vision-instruct (High Accuracy OCR)
+                    </option>
+                    <option value="nvidia/nemotron-3.5-super-vl-120b-a12b">
+                      nvidia/nemotron-3.5-super-vl-120b-a12b (NVIDIA Nemotron VL)
+                    </option>
+                  </select>
+                </div>
+
+                <div className="pt-2 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground mb-1">
+                      Helpline Phone
+                    </label>
+                    <input
+                      type="text"
+                      value={aiSettings.contactPhone}
+                      onChange={(e) => setAiSettings({ ...aiSettings, contactPhone: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground mb-1">
+                      Dispatch WhatsApp
+                    </label>
+                    <input
+                      type="text"
+                      value={aiSettings.contactWhatsapp}
+                      onChange={(e) => setAiSettings({ ...aiSettings, contactWhatsapp: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-col sm:flex-row gap-2">
+                  {aiSettings.hasNvidiaApiKey && (
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      onClick={handleClearNvidiaKey}
+                      className="sm:w-1/3 py-2.5 rounded-xl border border-destructive text-destructive font-bold text-xs hover:bg-destructive/10 transition-colors"
+                    >
+                      Remove API Key
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={savingSettings}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-primary hover:bg-primary/95 text-primary-foreground font-black text-xs flex items-center justify-center gap-2 shadow-md"
+                  >
+                    {savingSettings ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4" />
+                    )}
+                    <span>Save AI & Portal Settings</span>
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}
@@ -2298,8 +2571,8 @@ Have a pleasant and safe journey with us!
       {/* MODAL 4: DRIVER KYC & DOCUMENT REVIEW MODAL                     */}
       {/* ============================================================== */}
       {reviewingDriver && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-card border border-border rounded-3xl p-5 sm:p-7 max-w-lg w-full shadow-2xl animate-fade-in max-h-[88vh] overflow-y-auto space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
+          <div className="bg-card border border-border rounded-3xl p-4 sm:p-7 max-w-2xl w-full shadow-2xl animate-fade-in max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between pb-3.5 border-b border-border">
               <div>
                 <h3 className="text-base sm:text-lg font-black text-foreground">
@@ -2357,6 +2630,164 @@ Have a pleasant and safe journey with us!
               </div>
             </div>
 
+            {/* Uploaded Vehicle Photos & KYC Files (Optimized Base64) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-black uppercase text-muted-foreground flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5 text-primary" />
+                  <span>Uploaded Vehicle Photos & KYC Docs</span>
+                </span>
+              </div>
+              {reviewingDriver.kycFiles && Object.values(reviewingDriver.kycFiles).some(Boolean) ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {[
+                    { key: "vehicleFrontPhoto", label: "Front + Plate" },
+                    { key: "vehicleInteriorPhoto", label: "Interior / Cabin" },
+                    { key: "rcDocument", label: "RC Book" },
+                    { key: "insuranceDocument", label: "Insurance" },
+                    { key: "licenseDocument", label: "Driving Licence" },
+                  ]
+                    .filter((item) => Boolean(reviewingDriver.kycFiles[item.key]))
+                    .map((item) => {
+                      const imgDataUrl = reviewingDriver.kycFiles[item.key];
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => setPreviewDoc({ label: item.label, url: imgDataUrl })}
+                          className="group text-left border border-border rounded-xl overflow-hidden bg-muted/40 hover:border-primary transition-colors block w-full"
+                        >
+                          <div className="aspect-video bg-muted flex items-center justify-center overflow-hidden">
+                            {imgDataUrl.startsWith("data:image/") ? (
+                              <img
+                                src={imgDataUrl}
+                                alt={item.label}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                              />
+                            ) : (
+                              <FileText className="w-6 h-6 text-muted-foreground" />
+                            )}
+                          </div>
+                          <div className="p-1.5 text-[10px] font-bold text-foreground flex items-center justify-between">
+                            <span>{item.label}</span>
+                            <ExternalLink className="w-3 h-3 text-primary" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground bg-muted/40 p-3 rounded-xl border border-dashed border-border">
+                  No vehicle photos or document scans uploaded by this driver yet.
+                </p>
+              )}
+            </div>
+
+            {/* NVIDIA AI Vehicle & Document Verification Card */}
+            <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-black uppercase text-foreground flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-primary" />
+                    <span>NVIDIA AI Vehicle & Document Analysis</span>
+                  </h4>
+                  <p className="text-[11px] text-muted-foreground font-medium">
+                    Inspects car category, commercial yellow plate, RC, Insurance & DL expiry.
+                  </p>
+                </div>
+
+                {aiSettings.hasNvidiaApiKey ? (
+                  <button
+                    type="button"
+                    disabled={runningAiVerify}
+                    onClick={() => handleRunAiVerification(reviewingDriver.id)}
+                    className="px-3.5 py-2 rounded-xl bg-primary hover:bg-primary/95 disabled:opacity-50 text-primary-foreground font-black text-xs flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+                  >
+                    {runningAiVerify ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Analyzing Photos...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>
+                          {reviewingDriver.aiVerificationStatus && reviewingDriver.aiVerificationStatus !== "not_run"
+                            ? "Re-run AI Check"
+                            : "Run AI Vehicle Check"}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewingDriver(null);
+                      setActiveTab("settings");
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Add NVIDIA API Key</span>
+                  </button>
+                )}
+              </div>
+
+              {reviewingDriver.aiVerificationStatus && reviewingDriver.aiVerificationStatus !== "not_run" && (
+                <div className="space-y-2.5 pt-2 border-t border-primary/15 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                        reviewingDriver.aiVerificationStatus === "verified"
+                          ? "bg-green-500/15 text-green-700"
+                          : reviewingDriver.aiVerificationStatus === "flagged"
+                          ? "bg-amber-500/15 text-amber-700"
+                          : "bg-destructive/15 text-destructive"
+                      }`}
+                    >
+                      Status: {reviewingDriver.aiVerificationStatus}
+                    </span>
+                    {reviewingDriver.aiVerificationScore != null && (
+                      <span className="font-black text-sm text-foreground">
+                        AI Score: <span className="text-primary">{reviewingDriver.aiVerificationScore}/100</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {reviewingDriver.aiVerificationReport?.summary && (
+                    <p className="text-xs font-semibold text-foreground bg-background/80 p-2.5 rounded-xl border border-border">
+                      {reviewingDriver.aiVerificationReport.summary}
+                    </p>
+                  )}
+
+                  {Array.isArray(reviewingDriver.aiVerificationReport?.checks) &&
+                    reviewingDriver.aiVerificationReport.checks.length > 0 && (
+                      <div className="space-y-1.5">
+                        {reviewingDriver.aiVerificationReport.checks.map((chk, idx) => (
+                          <div
+                            key={idx}
+                            className="flex items-start gap-2 bg-background/80 p-2 rounded-xl border border-border/60 text-[11px]"
+                          >
+                            {chk.status === "pass" ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-green-600 shrink-0 mt-0.5" />
+                            ) : chk.status === "fail" ? (
+                              <AlertCircle className="w-3.5 h-3.5 text-destructive shrink-0 mt-0.5" />
+                            ) : (
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                            )}
+                            <div>
+                              <span className="font-black text-foreground">{chk.label}: </span>
+                              <span className="text-muted-foreground">{chk.detail}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                </div>
+              )}
+            </div>
+
             {/* Admin Reviewer Notes */}
             <div>
               <label className="block text-xs font-black uppercase text-muted-foreground mb-1">
@@ -2391,6 +2822,37 @@ Have a pleasant and safe journey with us!
                 <CheckCircle2 className="w-4 h-4" />
                 <span>Approve & Activate Driver</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* INLINE LIGHTBOX FOR BASE64 KYC IMAGE PREVIEW */}
+      {previewDoc && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            className="bg-card border border-border rounded-2xl p-3 max-w-2xl w-full shadow-2xl space-y-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-black uppercase text-foreground">{previewDoc.label}</span>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                className="p-1 text-muted-foreground hover:text-foreground rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-black/90 rounded-xl overflow-hidden flex items-center justify-center max-h-[75vh]">
+              <img
+                src={previewDoc.url}
+                alt={previewDoc.label}
+                className="max-h-[75vh] w-auto object-contain"
+              />
             </div>
           </div>
         </div>

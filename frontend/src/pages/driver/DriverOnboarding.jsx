@@ -22,7 +22,62 @@ import {
   Calendar,
   AlertCircle,
   FileCheck,
+  Upload,
+  Camera,
+  Sparkles,
 } from "lucide-react";
+
+/**
+ * Downscale and compress uploaded vehicle/document photos directly into
+ * optimized JPEG base64 Data URLs (<= 960px, ~80-220 KB) for fast DB storage and NVIDIA AI vision scans.
+ */
+async function compressImageToOptimizedBase64(file) {
+  if (!file) return null;
+  if (!file.type.startsWith("image/")) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Failed to read file"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const maxDim = 960;
+      let { width, height } = img;
+      if (width > height && width > maxDim) {
+        height = Math.round((height * maxDim) / width);
+        width = maxDim;
+      } else if (height > maxDim) {
+        width = Math.round((width * maxDim) / height);
+        height = maxDim;
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+
+      // Try 0.75 quality first, step down to 0.58 if still over 450 KB base64
+      let dataUrl = canvas.toDataURL("image/jpeg", 0.75);
+      if (dataUrl.length > 450 * 1024) {
+        dataUrl = canvas.toDataURL("image/jpeg", 0.58);
+      }
+      resolve(dataUrl);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("Could not decode image"));
+    };
+    img.src = objectUrl;
+  });
+}
 
 export default function DriverOnboarding() {
   const navigate = useNavigate();
@@ -50,6 +105,37 @@ export default function DriverOnboarding() {
     insuranceExpiry: "",
     fitnessExpiry: "",
   });
+
+  // Uploaded Vehicle & KYC Document Files
+  const [kycFiles, setKycFiles] = useState({
+    licenseDocument: null,
+    vehicleFrontPhoto: null,
+    vehicleInteriorPhoto: null,
+    rcDocument: null,
+    insuranceDocument: null,
+  });
+
+  const handleFileChange = async (fieldKey, fileList) => {
+    const rawFile = fileList?.[0];
+    if (!rawFile) return;
+    if (rawFile.size > 15 * 1024 * 1024) {
+      toast.error("File too large. Please pick an image under 15 MB.");
+      return;
+    }
+    try {
+      const base64DataUrl = await compressImageToOptimizedBase64(rawFile);
+      if (!base64DataUrl) return;
+      if (base64DataUrl.length > 2_400_000) {
+        toast.error("File is still too large after optimization. Please upload a JPG/PNG photo.");
+        return;
+      }
+      setKycFiles((prev) => ({ ...prev, [fieldKey]: base64DataUrl }));
+      const approxKb = Math.round((base64DataUrl.length * 0.75) / 1024);
+      toast.success(`Optimized & attached ${rawFile.name} (~${approxKb} KB)`);
+    } catch {
+      toast.error("Could not optimize selected file. Please choose a valid JPG/PNG image.");
+    }
+  };
 
   useEffect(() => {
     if (!isDriverLoggedIn()) {
@@ -127,9 +213,13 @@ export default function DriverOnboarding() {
     }
 
     setSubmitting(true);
-    const res = await submitDriverDocuments(formData);
+    const res = await submitDriverDocuments(formData, kycFiles);
     if (res.success) {
-      toast.success("Application submitted for admin review!");
+      toast.success(
+        res.aiScanTriggered
+          ? "Submitted! AI vehicle verification & admin review started."
+          : "Application submitted for admin review!"
+      );
       setStep(5);
       const updated = await fetchDriverProfile();
       if (updated.driver) setDriver(updated.driver);
@@ -451,6 +541,79 @@ export default function DriverOnboarding() {
                 </div>
               </div>
 
+              {/* SECTION C: Photo & Document Uploads for AI Verification */}
+              <div className="space-y-3 pt-3 border-t border-border">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-black uppercase text-primary tracking-wide flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>C. Vehicle Photos & KYC Uploads</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-muted-foreground flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 text-primary" />
+                    AI Pre-Screen
+                  </span>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Upload clear photos (JPG/PNG) so our AI verifies your commercial yellow plate, car model, RC, Insurance, and DL faster.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {[
+                    { key: "vehicleFrontPhoto", label: "Car Front + Yellow Plate *" },
+                    { key: "vehicleInteriorPhoto", label: "Car Cabin / Interior" },
+                    { key: "rcDocument", label: "RC Certificate Photo" },
+                    { key: "insuranceDocument", label: "Commercial Insurance Photo" },
+                    { key: "licenseDocument", label: "Driving Licence (DL) Photo" },
+                  ].map((item) => {
+                    const selected = kycFiles[item.key];
+                    const existingUrl = driver?.kycFiles?.[item.key];
+                    const previewDataUrl = selected || existingUrl;
+                    return (
+                      <label
+                        key={item.key}
+                        className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border border-dashed cursor-pointer transition-colors ${
+                          previewDataUrl
+                            ? "border-green-500/50 bg-green-500/5"
+                            : "border-border bg-background hover:bg-muted/50"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {previewDataUrl && previewDataUrl.startsWith("data:image/") && (
+                            <img
+                              src={previewDataUrl}
+                              alt={item.label}
+                              className="w-9 h-9 rounded-lg object-cover border border-border shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <span className="block text-[11px] font-bold text-foreground truncate">
+                              {item.label}
+                            </span>
+                            <span className="block text-[10px] text-muted-foreground truncate">
+                              {selected
+                                ? `Optimized (~${Math.round((selected.length * 0.75) / 1024)} KB)`
+                                : existingUrl
+                                ? "Saved (tap to replace)"
+                                : "Tap to capture or upload"}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="shrink-0 px-2 py-1 rounded-lg bg-primary/10 text-primary text-[10px] font-black flex items-center gap-1">
+                          <Upload className="w-3 h-3" />
+                          <span>{previewDataUrl ? "Change" : "Upload"}</span>
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleFileChange(item.key, e.target.files)}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               <button
                 type="submit"
                 disabled={submitting}
@@ -515,7 +678,46 @@ export default function DriverOnboarding() {
                     <span className="text-muted-foreground font-semibold">Approval Status:</span>
                     <span className="font-black text-amber-600">Pending Admin Verification ⏳</span>
                   </div>
+                  {driver?.aiVerificationStatus && driver.aiVerificationStatus !== "not_run" && (
+                    <div className="flex justify-between pt-1 border-t border-border/60">
+                      <span className="text-muted-foreground font-semibold">AI Vehicle Check:</span>
+                      <span className="font-black text-primary">
+                        {driver.aiVerificationStatus.toUpperCase()}
+                        {driver.aiVerificationScore != null ? ` (${driver.aiVerificationScore}/100)` : ""}
+                      </span>
+                    </div>
+                  )}
                 </div>
+
+                {/* Uploaded File Previews */}
+                {driver?.kycFiles && Object.values(driver.kycFiles).some(Boolean) && (
+                  <div className="text-left space-y-1.5">
+                    <span className="text-[10px] font-black uppercase text-muted-foreground block">
+                      Uploaded Photos & Docs (Optimized Base64)
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {Object.entries(driver.kycFiles)
+                        .filter(([, dataUrl]) => Boolean(dataUrl))
+                        .map(([key, dataUrl]) => (
+                          <div
+                            key={key}
+                            className="border border-border rounded-xl overflow-hidden bg-muted/40"
+                          >
+                            {dataUrl.startsWith("data:image/") && (
+                              <img
+                                src={dataUrl}
+                                alt={key}
+                                className="w-full h-14 object-cover"
+                              />
+                            )}
+                            <span className="block text-[9px] font-bold text-foreground px-1.5 py-1 truncate">
+                              {key.replace(/([A-Z])/g, " $1").trim()}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="pt-2 flex gap-2">
                   <button

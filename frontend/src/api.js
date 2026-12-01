@@ -348,6 +348,42 @@ export async function deleteAdminDriver(driverId) {
   }
 }
 
+export async function runAdminDriverAiVerify(driverId) {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/drivers/${driverId}/ai-verify/`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function fetchAdminSettings() {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/settings/`, {
+      headers: getAuthHeaders(),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function updateAdminSettings(payload) {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/settings/`, {
+      method: "PATCH",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
 // ============================================================================
 // VEHICLES API
 // ============================================================================
@@ -524,12 +560,24 @@ export async function updateDriverProfile(payload) {
   }
 }
 
-export async function submitDriverDocuments(payload) {
+export async function submitDriverDocuments(payload, kycFiles = {}) {
   try {
+    const cleanFiles = {};
+    if (kycFiles && typeof kycFiles === "object") {
+      Object.entries(kycFiles).forEach(([k, val]) => {
+        if (typeof val === "string" && val.startsWith("data:")) {
+          cleanFiles[k] = val;
+        }
+      });
+    }
+
     const res = await fetch(`${API_BASE}/api/driver/documents/submit/`, {
       method: "POST",
       headers: getDriverAuthHeaders(),
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        kycFiles: cleanFiles,
+      }),
     });
     return await res.json();
   } catch (err) {

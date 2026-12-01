@@ -1,3 +1,4 @@
+import re
 import secrets
 import datetime
 from django.utils import timezone
@@ -8,6 +9,33 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from .models import Driver, Vehicle, Booking, Customer
+from .nvidia_ai_verifier import run_ai_verification_async
+
+KYC_FILE_FIELDS = {
+    'vehicleFrontPhoto': 'vehicle_front_photo',
+    'vehicleInteriorPhoto': 'vehicle_interior_photo',
+    'rcDocument': 'rc_document',
+    'insuranceDocument': 'insurance_document',
+    'licenseDocument': 'license_document',
+}
+
+BASE64_KYC_PREFIX_RE = re.compile(r'^data:(image/(jpeg|jpg|png|webp)|application/pdf);base64,[A-Za-z0-9+/=\s]+$')
+MAX_KYC_BASE64_LEN = 2_500_000  # ~1.8 MB optimized binary payload
+
+
+def serialize_driver_kyc_meta(driver):
+    """Return stored optimized base64 KYC/vehicle images and AI verification metadata."""
+    files = {}
+    for camel_key, model_field in KYC_FILE_FIELDS.items():
+        val = getattr(driver, model_field, None)
+        files[camel_key] = val if (isinstance(val, str) and val.startswith('data:')) else None
+    return {
+        'kycFiles': files,
+        'aiVerificationStatus': getattr(driver, 'ai_verification_status', 'not_run'),
+        'aiVerificationScore': getattr(driver, 'ai_verification_score', None),
+        'aiVerificationReport': getattr(driver, 'ai_verification_report', None) or {},
+        'aiVerifiedAt': driver.ai_verified_at.isoformat() if getattr(driver, 'ai_verified_at', None) else None,
+    }
 
 def clean_phone(phone_str):
     if not phone_str:
@@ -197,6 +225,7 @@ def driver_profile_get(request):
     if not driver:
         return Response({'success': False, 'error': 'Authentication required. Please log in.'}, status=status.HTTP_401_UNAUTHORIZED)
 
+    kyc_meta = serialize_driver_kyc_meta(driver)
     return Response({
         'success': True,
         'driver': {
@@ -222,6 +251,7 @@ def driver_profile_get(request):
             'adminNotes': driver.admin_review_notes,
             'rating': float(driver.rating),
             'totalTrips': driver.total_trips,
+            **kyc_meta,
         }
     })
 
@@ -253,7 +283,8 @@ def driver_profile_update(request):
 @permission_classes([AllowAny])
 def driver_documents_submit(request):
     """
-    Steps 3 & 4: Submit Driving Licence, Aadhaar, Vehicle Reg, RC & Compliance dates.
+    Steps 3 & 4: Submit Driving Licence, Aadhaar, Vehicle Reg, RC, compliance dates,
+    and optimized base64 vehicle/document photos for NVIDIA AI verification + Admin review.
     Sets onboarding_step to 5 (Submitted for Admin Review).
     """
     driver = get_authenticated_driver(request)
@@ -261,20 +292,42 @@ def driver_documents_submit(request):
         return Response({'success': False, 'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
 
     data = request.data
-    driver.license_number = data.get('licenseNumber', '').strip().upper()
+    driver.license_number = (data.get('licenseNumber') or '').strip().upper()
     driver.license_expiry = data.get('licenseExpiry') or None
-    driver.aadhaar_number = data.get('aadhaarNumber', '').strip()
+    driver.aadhaar_number = (data.get('aadhaarNumber') or '').strip()
     
-    driver.vehicle_category = data.get('vehicleCategory', 'sedan')
-    driver.vehicle_model = data.get('vehicleModel', '').strip()
-    driver.vehicle_number = data.get('vehicleNumber', '').strip().upper()
-    driver.rc_number = data.get('rcNumber', '').strip().upper()
+    driver.vehicle_category = data.get('vehicleCategory') or 'sedan'
+    driver.vehicle_model = (data.get('vehicleModel') or '').strip()
+    driver.vehicle_number = (data.get('vehicleNumber') or '').strip().upper()
+    driver.rc_number = (data.get('rcNumber') or '').strip().upper()
     driver.insurance_expiry = data.get('insuranceExpiry') or None
     driver.fitness_expiry = data.get('fitnessExpiry') or None
+
+    # Validate & store optimized base64 KYC/Vehicle images
+    kyc_payload = data.get('kycFiles') if isinstance(data.get('kycFiles'), dict) else {}
+    uploaded_any = False
+    for camel_key, model_field in KYC_FILE_FIELDS.items():
+        b64_val = kyc_payload.get(camel_key) or data.get(camel_key)
+        if b64_val and isinstance(b64_val, str) and b64_val.strip():
+            cleaned_val = b64_val.strip()
+            if not BASE64_KYC_PREFIX_RE.match(cleaned_val):
+                return Response({
+                    'success': False,
+                    'error': f'Invalid optimized base64 format for {camel_key}. Upload JPG, PNG, WebP, or PDF.',
+                }, status=status.HTTP_400_BAD_REQUEST)
+            if len(cleaned_val) > MAX_KYC_BASE64_LEN:
+                return Response({
+                    'success': False,
+                    'error': f'Optimized image for {camel_key} is still too large. Please pick a smaller image.',
+                }, status=status.HTTP_400_BAD_REQUEST)
+            setattr(driver, model_field, cleaned_val)
+            uploaded_any = True
 
     driver.onboarding_step = 5
     driver.status = 'pending'
     driver.documents_approved = False
+    if uploaded_any:
+        driver.ai_verification_status = 'not_run'
     driver.save()
 
     # Link or register vehicle in fleet roster
@@ -293,11 +346,14 @@ def driver_documents_submit(request):
         v_obj.assigned_driver = driver
         v_obj.save()
 
+    ai_started = run_ai_verification_async(driver.id) if uploaded_any else False
+
     return Response({
         'success': True,
         'message': 'Driver documents & vehicle submitted for admin approval!',
         'onboardingStep': 5,
         'status': driver.status,
+        'aiScanTriggered': ai_started,
     })
 
 

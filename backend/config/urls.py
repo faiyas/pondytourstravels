@@ -14,9 +14,11 @@ from config.admin_api import (
     admin_pricing_manage,
     admin_drivers_manage,
     admin_driver_detail,
+    admin_driver_ai_verify,
     admin_vehicles_manage,
     admin_vehicle_detail,
     admin_reports_data,
+    admin_settings_manage,
 )
 
 from bookings.driver_auth_api import (
@@ -60,9 +62,11 @@ urlpatterns = [
     path('api/admin/pricing/', admin_pricing_manage, name='admin_pricing_manage'),
     path('api/admin/drivers/', admin_drivers_manage, name='admin_drivers_manage'),
     path('api/admin/drivers/<int:pk>/', admin_driver_detail, name='admin_driver_detail'),
+    path('api/admin/drivers/<int:pk>/ai-verify/', admin_driver_ai_verify, name='admin_driver_ai_verify'),
     path('api/admin/vehicles/', admin_vehicles_manage, name='admin_vehicles_manage'),
     path('api/admin/vehicles/<int:pk>/', admin_vehicle_detail, name='admin_vehicle_detail'),
     path('api/admin/reports/', admin_reports_data, name='admin_reports_data'),
+    path('api/admin/settings/', admin_settings_manage, name='admin_settings_manage'),
 
     # Driver Portal Endpoints (Mobile + Password - No Email)
     path('api/driver/register/', driver_register, name='driver_register'),
