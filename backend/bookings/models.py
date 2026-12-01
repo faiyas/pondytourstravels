@@ -13,6 +13,7 @@ class Driver(models.Model):
     name = models.CharField(max_length=150)
     phone = models.CharField(max_length=30, unique=True)
     password_hash = models.CharField(max_length=128, blank=True, null=True)
+    recovery_pin_hash = models.CharField(max_length=128, blank=True, null=True)
     is_phone_verified = models.BooleanField(default=False)
     session_token = models.CharField(max_length=64, blank=True, null=True)
 
@@ -138,8 +139,16 @@ class Booking(models.Model):
     vehicle_number = models.CharField(max_length=50, blank=True, null=True)
 
     actual_fare = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
+    base_fare = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
+    driver_allowance = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    toll_charges = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    other_charges = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    other_charges_note = models.TextField(blank=True, null=True)
     advance_paid = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     balance_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
 
     admin_notes = models.TextField(blank=True, null=True)
     cancellation_reason = models.TextField(blank=True, null=True)

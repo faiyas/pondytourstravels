@@ -596,12 +596,12 @@ export async function fetchDriverDuties() {
   }
 }
 
-export async function updateDriverDutyStatus(dutyId, newStatus) {
+export async function updateDriverDutyStatus(dutyId, newStatus, extraPayload = {}) {
   try {
     const res = await fetch(`${API_BASE}/api/driver/duties/${dutyId}/status/`, {
       method: "POST",
       headers: getDriverAuthHeaders(),
-      body: JSON.stringify({ status: newStatus }),
+      body: JSON.stringify({ status: newStatus, ...extraPayload }),
     });
     return await res.json();
   } catch (err) {

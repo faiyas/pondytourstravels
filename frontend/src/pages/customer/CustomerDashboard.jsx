@@ -440,6 +440,30 @@ export default function CustomerDashboard() {
                     </div>
                   )}
 
+                  {/* Itemized Billing Breakdown (when Toll / Other / Allowance present) */}
+                  {(roundVal(trip.driverAllowance) > 0 || roundVal(trip.tollCharges) > 0 || roundVal(trip.otherCharges) > 0) && (
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+                        Base Fare: {formatInr(trip.baseFare ?? trip.fare)}
+                      </span>
+                      {roundVal(trip.driverAllowance) > 0 && (
+                        <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+                          Driver Allowance: {formatInr(trip.driverAllowance)}
+                        </span>
+                      )}
+                      {roundVal(trip.tollCharges) > 0 && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400">
+                          Toll: {formatInr(trip.tollCharges)}
+                        </span>
+                      )}
+                      {roundVal(trip.otherCharges) > 0 && (
+                        <span className="px-2 py-0.5 rounded bg-purple-500/10 text-purple-700 dark:text-purple-400">
+                          Other{trip.otherChargesNote ? ` (${trip.otherChargesNote})` : ""}: {formatInr(trip.otherCharges)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {/* Fare & Payments */}
                   <div className="flex items-center justify-between pt-2 border-t border-border/80">
                     <div>

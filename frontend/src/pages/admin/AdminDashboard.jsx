@@ -215,11 +215,20 @@ export default function AdminDashboard() {
     setLoadingBookings(true);
     const data = await fetchAdminBookings(bookingStatusFilter);
     const sanitized = (data || []).map((b) => {
-      const fare = roundVal(b.actualFare ?? b.estimatedFare ?? 0);
+      const base = roundVal(b.baseFare ?? b.actualFare ?? b.estimatedFare ?? 0);
+      const allowance = roundVal(b.driverAllowance ?? 0);
+      const toll = roundVal(b.tollCharges ?? 0);
+      const other = roundVal(b.otherCharges ?? 0);
+      const fare = b.baseFare !== undefined ? base + allowance + toll + other : roundVal(b.actualFare ?? b.estimatedFare ?? 0);
       const adv = roundVal(b.advancePaid ?? 0);
       const bal = roundVal(b.balanceAmount ?? Math.max(0, fare - adv));
       return {
         ...b,
+        baseFare: base,
+        driverAllowance: allowance,
+        tollCharges: toll,
+        otherCharges: other,
+        otherChargesNote: b.otherChargesNote || "",
         actualFare: fare,
         estimatedFare: roundVal(b.estimatedFare ?? 0),
         advancePaid: adv,
@@ -315,14 +324,44 @@ export default function AdminDashboard() {
   };
 
   const handleOpenEditModal = (booking) => {
-    const fare = roundVal(booking.actualFare ?? booking.estimatedFare ?? 0);
+    const baseFare = roundVal(booking.baseFare ?? booking.actualFare ?? booking.estimatedFare ?? 0);
+    const driverAllowance = roundVal(booking.driverAllowance ?? 0);
+    const tollCharges = roundVal(booking.tollCharges ?? 0);
+    const otherCharges = roundVal(booking.otherCharges ?? 0);
+    const fare = roundVal(booking.actualFare ?? baseFare + driverAllowance + tollCharges + otherCharges);
     const advance = roundVal(booking.advancePaid ?? 0);
     const balance = Math.max(0, fare - advance);
     setEditingBooking({
       ...booking,
+      baseFare,
+      driverAllowance,
+      tollCharges,
+      otherCharges,
+      otherChargesNote: booking.otherChargesNote || "",
       actualFare: fare,
       advancePaid: advance,
       balanceAmount: balance,
+    });
+  };
+
+  const handleBillingComponentChange = (field, rawVal) => {
+    setEditingBooking((prev) => {
+      if (!prev) return prev;
+      const next = {
+        ...prev,
+        [field]: field === "otherChargesNote" ? rawVal : roundVal(rawVal),
+      };
+      if (field !== "otherChargesNote") {
+        const base = roundVal(next.baseFare);
+        const allow = roundVal(next.driverAllowance);
+        const toll = roundVal(next.tollCharges);
+        const other = roundVal(next.otherCharges);
+        const adv = roundVal(next.advancePaid);
+        const total = base + allow + toll + other;
+        next.actualFare = total;
+        next.balanceAmount = Math.max(0, total - adv);
+      }
+      return next;
     });
   };
 
@@ -366,7 +405,11 @@ export default function AdminDashboard() {
       return;
     }
 
-    const fare = roundVal(b.actualFare ?? b.estimatedFare ?? 0);
+    const baseFare = roundVal(b.baseFare ?? b.actualFare ?? b.estimatedFare ?? 0);
+    const allowance = roundVal(b.driverAllowance ?? 0);
+    const toll = roundVal(b.tollCharges ?? 0);
+    const other = roundVal(b.otherCharges ?? 0);
+    const fare = roundVal(b.actualFare ?? baseFare + allowance + toll + other);
     const advance = roundVal(b.advancePaid ?? 0);
     const balance = roundVal(b.balanceAmount ?? Math.max(0, fare - advance));
 
@@ -384,7 +427,9 @@ export default function AdminDashboard() {
 🚘 *Vehicle Reg No:* ${b.vehicleNumber || "Assigned"}
 ${b.tripType === "round" ? "🔄 *Trip Mode:* ROUND TRIP\n" : "➡️ *Trip Mode:* ONE-WAY DROP\n"}
 💰 *FARE & COLLECTION SUMMARY:*
-• Total Trip Fare: ₹${fare.toLocaleString("en-IN")}
+• Base Fare: ₹${baseFare.toLocaleString("en-IN")}
+• Driver Allowance: ₹${allowance.toLocaleString("en-IN")}
+${toll > 0 ? `• Toll Charges: ₹${toll.toLocaleString("en-IN")}\n` : ""}${other > 0 ? `• Other Charges${b.otherChargesNote ? ` (${b.otherChargesNote})` : ""}: ₹${other.toLocaleString("en-IN")}\n` : ""}• Total Trip Fare: ₹${fare.toLocaleString("en-IN")}
 • Advance Collected: ₹${advance.toLocaleString("en-IN")}
 • *Cash/UPI to Collect from Customer:* ₹${balance.toLocaleString("en-IN")}
 ${b.adminNotes ? `\n📝 *Special Driver Instructions:* ${b.adminNotes}` : ""}
@@ -412,7 +457,11 @@ ${b.adminNotes ? `\n📝 *Special Driver Instructions:* ${b.adminNotes}` : ""}
       return;
     }
     const cleanPhone = cleanPhoneForWhatsApp(b.customerPhone);
-    const fare = roundVal(b.actualFare ?? b.estimatedFare ?? 0);
+    const baseFare = roundVal(b.baseFare ?? b.actualFare ?? b.estimatedFare ?? 0);
+    const allowance = roundVal(b.driverAllowance ?? 0);
+    const toll = roundVal(b.tollCharges ?? 0);
+    const other = roundVal(b.otherCharges ?? 0);
+    const fare = roundVal(b.actualFare ?? baseFare + allowance + toll + other);
     const advance = roundVal(b.advancePaid ?? 0);
     const balance = roundVal(b.balanceAmount ?? Math.max(0, fare - advance));
 
@@ -428,7 +477,9 @@ Dear *${b.customerName}*, your trip booking is confirmed!
 🚗 *Vehicle Type:* ${(b.vehicleType || "CAB").toUpperCase()}
 ${b.tripType === "round" ? "🔄 *Trip Mode:* Round Trip\n" : "➡️ *Trip Mode:* One-Way Drop\n"}${b.vehicleNumber ? `🚘 *Vehicle Reg No:* ${b.vehicleNumber}\n` : ""}${b.driverName ? `👨‍✈️ *Driver Assigned:* ${b.driverName} (${b.driverPhone || "Will call you shortly"})\n` : "👨‍✈️ *Driver Details:* Will be dispatched before departure\n"}
 💰 *FARE DETAILS:*
-• Total Fare: ₹${fare.toLocaleString("en-IN")}
+• Base Fare: ₹${baseFare.toLocaleString("en-IN")}
+• Driver Allowance: ₹${allowance.toLocaleString("en-IN")}
+${toll > 0 ? `• Toll Charges: ₹${toll.toLocaleString("en-IN")}\n` : ""}${other > 0 ? `• Other Charges${b.otherChargesNote ? ` (${b.otherChargesNote})` : ""}: ₹${other.toLocaleString("en-IN")}\n` : ""}• Total Fare: ₹${fare.toLocaleString("en-IN")}
 • Advance Paid: ₹${advance.toLocaleString("en-IN")}
 • *Balance Payable to Driver:* ₹${balance.toLocaleString("en-IN")}
 ━━━━━━━━━━━━━━━━━━━━━━
@@ -463,7 +514,11 @@ Have a pleasant and safe journey with us!
     if (e) e.preventDefault();
     if (!editingBooking) return;
     setSavingBooking(true);
-    const actualFare = roundVal(editingBooking.actualFare);
+    const baseFare = roundVal(editingBooking.baseFare);
+    const driverAllowance = roundVal(editingBooking.driverAllowance);
+    const tollCharges = roundVal(editingBooking.tollCharges);
+    const otherCharges = roundVal(editingBooking.otherCharges);
+    const actualFare = baseFare + driverAllowance + tollCharges + otherCharges;
     const advancePaid = roundVal(editingBooking.advancePaid);
     const balanceAmount = roundVal(editingBooking.balanceAmount ?? Math.max(0, actualFare - advancePaid));
 
@@ -481,9 +536,14 @@ Have a pleasant and safe journey with us!
         driverName: editingBooking.driverName,
         driverPhone: editingBooking.driverPhone,
         vehicleNumber: editingBooking.vehicleNumber,
-        actualFare: actualFare,
-        advancePaid: advancePaid,
-        balanceAmount: balanceAmount,
+        baseFare,
+        driverAllowance,
+        tollCharges,
+        otherCharges,
+        otherChargesNote: editingBooking.otherChargesNote || "",
+        actualFare,
+        advancePaid,
+        balanceAmount,
         adminNotes: editingBooking.adminNotes,
         cancellationReason: editingBooking.cancellationReason,
         force: force,
@@ -1258,6 +1318,29 @@ Have a pleasant and safe journey with us!
                             <span className="font-bold">Cancellation:</span> {b.cancellationReason}
                           </div>
                         )}
+
+                        {/* Itemized Charges Strip */}
+                        <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-bold">
+                          <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+                            Base: {formatInr(b.baseFare)}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+                            Allowance: {formatInr(b.driverAllowance)}
+                          </span>
+                          {roundVal(b.tollCharges) > 0 && (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400">
+                              Toll: {formatInr(b.tollCharges)}
+                            </span>
+                          )}
+                          {roundVal(b.otherCharges) > 0 && (
+                            <span
+                              className="px-2 py-0.5 rounded bg-purple-500/10 text-purple-700 dark:text-purple-400"
+                              title={b.otherChargesNote || "Other charges"}
+                            >
+                              Other: {formatInr(b.otherCharges)}
+                            </span>
+                          )}
+                        </div>
 
                         {/* Fare Breakdown Row */}
                         <div className="flex justify-between items-center pt-2 border-t border-border/60">
@@ -2142,63 +2225,119 @@ Have a pleasant and safe journey with us!
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-black uppercase tracking-wider text-muted-foreground mb-1">
-                    Total Fare (₹)
-                  </label>
-                  <input
-                    type="number"
-                    value={roundVal(editingBooking.actualFare)}
-                    onChange={(e) => {
-                      const fare = roundVal(e.target.value);
-                      const adv = roundVal(editingBooking.advancePaid);
-                      setEditingBooking({
-                        ...editingBooking,
-                        actualFare: fare,
-                        balanceAmount: Math.max(0, fare - adv),
-                      });
-                    }}
-                    className="w-full px-2.5 sm:px-3 py-2 bg-background border border-border rounded-xl text-sm font-bold"
-                  />
+              {/* Itemized Billing: Start (Base + Allowance) & Close (Toll + Other) */}
+              <div className="p-3 bg-muted/40 rounded-2xl border border-border space-y-2.5">
+                <span className="block text-[10px] font-black uppercase tracking-wider text-primary">
+                  Trip Billing & Closing Settlement
+                </span>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-muted-foreground mb-1">
+                      Base Fare (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={roundVal(editingBooking.baseFare)}
+                      onChange={(e) => handleBillingComponentChange("baseFare", e.target.value)}
+                      className="w-full px-2.5 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-muted-foreground mb-1">
+                      Driver Allowance (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={roundVal(editingBooking.driverAllowance)}
+                      onChange={(e) => handleBillingComponentChange("driverAllowance", e.target.value)}
+                      className="w-full px-2.5 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-muted-foreground mb-1">
+                      Toll Charges (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={roundVal(editingBooking.tollCharges)}
+                      onChange={(e) => handleBillingComponentChange("tollCharges", e.target.value)}
+                      className="w-full px-2.5 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-muted-foreground mb-1">
+                      Other Charges (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={roundVal(editingBooking.otherCharges)}
+                      onChange={(e) => handleBillingComponentChange("otherCharges", e.target.value)}
+                      className="w-full px-2.5 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                    />
+                  </div>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-black uppercase tracking-wider text-muted-foreground mb-1">
-                    Advance (₹)
+                  <label className="block text-[10px] font-black uppercase text-muted-foreground mb-1">
+                    Other Charges Note (Parking / Permit / Wait)
                   </label>
                   <input
-                    type="number"
-                    value={roundVal(editingBooking.advancePaid)}
-                    onChange={(e) => {
-                      const adv = roundVal(e.target.value);
-                      const fare = roundVal(editingBooking.actualFare);
-                      setEditingBooking({
-                        ...editingBooking,
-                        advancePaid: adv,
-                        balanceAmount: Math.max(0, fare - adv),
-                      });
-                    }}
-                    className="w-full px-2.5 sm:px-3 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                    type="text"
+                    placeholder="E.g. Parking, State permit, Hill charge..."
+                    value={editingBooking.otherChargesNote || ""}
+                    onChange={(e) => handleBillingComponentChange("otherChargesNote", e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-background border border-border rounded-xl text-xs font-semibold"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-black uppercase tracking-wider text-muted-foreground mb-1">
-                    Balance (₹)
-                  </label>
-                  <input
-                    type="number"
-                    value={roundVal(editingBooking.balanceAmount)}
-                    onChange={(e) => {
-                      const bal = roundVal(e.target.value);
-                      setEditingBooking({
-                        ...editingBooking,
-                        balanceAmount: bal,
-                      });
-                    }}
-                    className="w-full px-2.5 sm:px-3 py-2 bg-background border border-border rounded-xl text-sm font-bold"
-                  />
+                <div className="grid grid-cols-3 gap-2 sm:gap-2.5 pt-1 border-t border-border/60">
+                  <div>
+                    <label className="block text-[11px] font-black uppercase tracking-wider text-muted-foreground mb-1">
+                      Total Fare (₹)
+                    </label>
+                    <input
+                      type="number"
+                      readOnly
+                      value={roundVal(editingBooking.actualFare)}
+                      className="w-full px-2.5 sm:px-3 py-2 bg-muted border border-border rounded-xl text-sm font-black text-primary"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-black uppercase tracking-wider text-muted-foreground mb-1">
+                      Advance (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={roundVal(editingBooking.advancePaid)}
+                      onChange={(e) => handleBillingComponentChange("advancePaid", e.target.value)}
+                      className="w-full px-2.5 sm:px-3 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-black uppercase tracking-wider text-muted-foreground mb-1">
+                      Balance (₹)
+                    </label>
+                    <input
+                      type="number"
+                      value={roundVal(editingBooking.balanceAmount)}
+                      onChange={(e) => {
+                        const bal = roundVal(e.target.value);
+                        setEditingBooking({
+                          ...editingBooking,
+                          balanceAmount: bal,
+                        });
+                      }}
+                      className="w-full px-2.5 sm:px-3 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                    />
+                  </div>
                 </div>
               </div>
 

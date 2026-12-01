@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from django.utils import timezone
 from .models import Lead
 from bookings.models import Booking
+from bookings.billing_utils import split_initial_fare_and_allowance
 
 @api_view(['POST'])
 def create_lead(request):
@@ -40,12 +41,15 @@ def create_lead(request):
         
         # Unique booking code
         booking_id = f"PTB-{lead.id + 1000}"
+        base_fare, driver_allowance = split_initial_fare_and_allowance(est_fare, lead.vehicle_type)
         Booking.objects.create(
             booking_id=booking_id,
             lead=lead,
-            actual_fare=est_fare,
+            base_fare=base_fare,
+            driver_allowance=driver_allowance,
+            actual_fare=base_fare + driver_allowance,
             advance_paid=0,
-            balance_amount=est_fare,
+            balance_amount=base_fare + driver_allowance,
         )
 
         return Response({

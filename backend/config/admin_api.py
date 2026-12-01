@@ -13,6 +13,12 @@ from leads.models import Lead
 from bookings.models import Booking, Driver, Vehicle
 from bookings.driver_auth_api import serialize_driver_kyc_meta
 from bookings.nvidia_ai_verifier import verify_driver_vehicle_with_nvidia, get_nvidia_config
+from bookings.billing_utils import (
+    split_initial_fare_and_allowance,
+    get_booking_billing_snapshot,
+    apply_booking_billing_update,
+    round_inr,
+)
 from pricing.models import VehiclePricing
 from analytics.models import AnalyticsEvent
 from website_cms.models import SiteSetting
@@ -281,13 +287,16 @@ def admin_lead_convert(request, pk):
     booking = getattr(lead, 'booking', None)
     if not booking:
         booking_id = f"PTB-{lead.id + 1000}"
+        base_fare, allowance = split_initial_fare_and_allowance(lead.estimated_fare, lead.vehicle_type)
         booking = Booking.objects.create(
             booking_id=booking_id,
             lead=lead,
             status='confirmed',
-            actual_fare=round(float(lead.estimated_fare or 0)),
+            base_fare=base_fare,
+            driver_allowance=allowance,
+            actual_fare=base_fare + allowance,
             advance_paid=0.0,
-            balance_amount=round(float(lead.estimated_fare or 0)),
+            balance_amount=base_fare + allowance,
             status_history=[{
                 'status': 'confirmed',
                 'timestamp': timezone.now().isoformat(),
@@ -328,6 +337,7 @@ def admin_bookings_list(request):
 
     bookings_data = []
     for b in queryset[:150]:
+        billing = get_booking_billing_snapshot(b)
         bookings_data.append({
             'id': b.id,
             'bookingId': b.booking_id,
@@ -346,14 +356,14 @@ def admin_bookings_list(request):
             'vehicleType': b.lead.vehicle_type,
             'passengerCount': getattr(b.lead, 'passenger_count', 1),
             'luggageInfo': getattr(b.lead, 'luggage_info', None),
-            'estimatedFare': int(round(float(b.lead.estimated_fare or 0))),
+            'estimatedFare': round_inr(b.lead.estimated_fare),
             'driverName': b.driver_name,
             'driverPhone': b.driver_phone,
             'vehicleNumber': b.vehicle_number,
-            'actualFare': int(round(float(b.actual_fare))) if b.actual_fare is not None else int(round(float(b.lead.estimated_fare or 0))),
-            'advancePaid': int(round(float(b.advance_paid or 0))),
-            'balanceAmount': int(round(float(b.balance_amount))) if b.balance_amount is not None else max(0, (int(round(float(b.actual_fare))) if b.actual_fare is not None else int(round(float(b.lead.estimated_fare or 0)))) - int(round(float(b.advance_paid or 0)))),
+            **billing,
             'adminNotes': b.admin_notes,
+            'startedAt': b.started_at.isoformat() if getattr(b, 'started_at', None) else None,
+            'completedAt': b.completed_at.isoformat() if getattr(b, 'completed_at', None) else None,
             'cancellationReason': getattr(b, 'cancellation_reason', None),
             'cancellationRequested': getattr(b, 'cancellation_requested', False),
             'cancellationRequestReason': getattr(b, 'cancellation_request_reason', None),
@@ -425,14 +435,37 @@ def admin_booking_update(request, pk):
         booking.driver_name = data['driverName']
     if 'driverPhone' in data:
         booking.driver_phone = data['driverPhone']
+        clean_drv_phone = ''.join(c for c in str(data['driverPhone'] or '') if c.isdigit())[-10:]
+        if len(clean_drv_phone) == 10:
+            matched_drv = Driver.objects.filter(phone__endswith=clean_drv_phone).first()
+            if matched_drv:
+                booking.driver = matched_drv
     if 'vehicleNumber' in data:
         booking.vehicle_number = data['vehicleNumber']
-    if 'actualFare' in data and data['actualFare'] is not None:
-        booking.actual_fare = round(float(data['actualFare']))
-    if 'advancePaid' in data and data['advancePaid'] is not None:
-        booking.advance_paid = round(float(data['advancePaid']))
-    if 'balanceAmount' in data and data['balanceAmount'] is not None:
-        booking.balance_amount = round(float(data['balanceAmount']))
+
+    # Itemized trip billing update (baseFare + driverAllowance + tollCharges + otherCharges)
+    has_itemized = any(
+        k in data for k in ('baseFare', 'driverAllowance', 'tollCharges', 'otherCharges', 'otherChargesNote')
+    )
+    if has_itemized:
+        apply_booking_billing_update(
+            booking,
+            base_fare=data.get('baseFare'),
+            driver_allowance=data.get('driverAllowance'),
+            toll_charges=data.get('tollCharges'),
+            other_charges=data.get('otherCharges'),
+            other_charges_note=data.get('otherChargesNote'),
+            advance_paid=data.get('advancePaid'),
+            override_balance=data.get('balanceAmount'),
+        )
+    else:
+        if 'actualFare' in data and data['actualFare'] is not None:
+            booking.actual_fare = round_inr(data['actualFare'])
+        if 'advancePaid' in data and data['advancePaid'] is not None:
+            booking.advance_paid = round_inr(data['advancePaid'])
+        if 'balanceAmount' in data and data['balanceAmount'] is not None:
+            booking.balance_amount = round_inr(data['balanceAmount'])
+
     if 'adminNotes' in data:
         booking.admin_notes = data['adminNotes']
 

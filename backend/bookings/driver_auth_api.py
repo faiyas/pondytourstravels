@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from .models import Driver, Vehicle, Booking, Customer
 from .nvidia_ai_verifier import run_ai_verification_async
+from .billing_utils import get_booking_billing_snapshot, apply_booking_billing_update, round_inr
 
 KYC_FILE_FIELDS = {
     'vehicleFrontPhoto': 'vehicle_front_photo',
@@ -91,6 +92,7 @@ def driver_register(request):
     phone = clean_phone(data.get('phone', ''))
     password = data.get('password', '').strip()
     confirm_password = data.get('confirmPassword', '').strip()
+    recovery_pin = data.get('recoveryPin', '').strip()
 
     if not name or len(name) < 2:
         return Response({'success': False, 'error': 'Please provide a valid full name.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -100,6 +102,8 @@ def driver_register(request):
         return Response({'success': False, 'error': 'Password must be at least 6 characters long.'}, status=status.HTTP_400_BAD_REQUEST)
     if password != confirm_password:
         return Response({'success': False, 'error': 'Passwords do not match.'}, status=status.HTTP_400_BAD_REQUEST)
+    if recovery_pin and (not recovery_pin.isdigit() or len(recovery_pin) != 4):
+        return Response({'success': False, 'error': 'Security PIN must be exactly 4 digits.'}, status=status.HTTP_400_BAD_REQUEST)
 
     # Check existing mobile number
     if Driver.objects.filter(phone__endswith=phone).exists():
@@ -112,6 +116,7 @@ def driver_register(request):
         name=name,
         phone=formatted_phone,
         password_hash=make_password(password),
+        recovery_pin_hash=make_password(recovery_pin) if recovery_pin else None,
         is_phone_verified=False,
         session_token=session_token,
         status='pending',
@@ -186,12 +191,15 @@ def driver_login(request):
 @permission_classes([AllowAny])
 def driver_reset_password(request):
     """
-    Reset driver password using mobile number confirmation.
+    Secure password reset for driver preventing unauthorized account takeover.
+    Requires either current password verification or matching 4-digit Security PIN.
     """
     data = request.data
     phone = clean_phone(data.get('phone', ''))
     new_password = data.get('newPassword', '').strip()
     confirm_password = data.get('confirmPassword', '').strip()
+    current_password = data.get('currentPassword', '').strip()
+    recovery_pin = data.get('recoveryPin', '').strip()
 
     if not phone or len(phone) < 10:
         return Response({'success': False, 'error': 'Please enter a valid 10-digit mobile number.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -203,6 +211,18 @@ def driver_reset_password(request):
     driver = Driver.objects.filter(phone__endswith=phone).first()
     if not driver:
         return Response({'success': False, 'error': 'Driver account not found with this mobile number.'}, status=status.HTTP_404_NOT_FOUND)
+
+    verified = False
+    if current_password and driver.password_hash and check_password(current_password, driver.password_hash):
+        verified = True
+    elif recovery_pin and driver.recovery_pin_hash and check_password(recovery_pin, driver.recovery_pin_hash):
+        verified = True
+
+    if not verified:
+        return Response({
+            'success': False,
+            'error': 'Verification failed. Enter your current password or 4-digit Security PIN, or contact Dispatch Desk (+91 90252 32453) to reset.'
+        }, status=status.HTTP_403_FORBIDDEN)
 
     driver.password_hash = make_password(new_password)
     driver.session_token = None
@@ -380,16 +400,17 @@ def driver_duties_list(request):
             'duties': []
         })
 
-    # Find bookings assigned to this driver
+    # Find active/completed bookings assigned to this driver by Booking status (excludes cancelled/unconfirmed)
     clean_p = clean_phone(driver.phone)
     assigned_bookings = Booking.objects.filter(
-        lead__status__in=['confirmed', 'converted', 'whatsapp_clicked', 'enquiry']
+        status__in=['confirmed', 'driver_assigned', 'in_progress', 'completed']
     ).select_related('lead').order_by('-created_at')
 
     matching_duties = []
     for b in assigned_bookings:
-        is_assigned = (b.driver == driver) or (b.driver_phone and clean_phone(b.driver_phone) == clean_p)
+        is_assigned = (b.driver_id == driver.id) or (b.driver_phone and clean_phone(b.driver_phone) == clean_p)
         if is_assigned:
+            billing = get_booking_billing_snapshot(b)
             matching_duties.append({
                 'id': b.id,
                 'bookingId': b.booking_id,
@@ -397,16 +418,21 @@ def driver_duties_list(request):
                 'customerPhone': b.lead.customer_phone,
                 'pickup': b.lead.pickup,
                 'drop': b.lead.drop,
+                'optionalStops': getattr(b.lead, 'optional_stops', None),
                 'tripType': b.lead.trip_type,
                 'travelDate': str(b.lead.travel_date),
                 'preferredTime': str(b.lead.preferred_time),
+                'returnDate': str(b.lead.return_date) if getattr(b.lead, 'return_date', None) else None,
+                'returnTime': str(b.lead.return_time) if getattr(b.lead, 'return_time', None) else None,
                 'vehicleType': b.lead.vehicle_type,
+                'passengerCount': getattr(b.lead, 'passenger_count', 1),
+                'luggageInfo': getattr(b.lead, 'luggage_info', None),
                 'vehicleNumber': b.vehicle_number or driver.vehicle_number,
-                'actualFare': round(float(b.actual_fare or b.lead.estimated_fare or 0)),
-                'advancePaid': round(float(b.advance_paid or 0)),
-                'balanceAmount': round(float(b.balance_amount or 0)),
                 'status': b.status,
                 'adminNotes': b.admin_notes,
+                'startedAt': b.started_at.isoformat() if getattr(b, 'started_at', None) else None,
+                'completedAt': b.completed_at.isoformat() if getattr(b, 'completed_at', None) else None,
+                **billing,
             })
 
     return Response({
@@ -421,41 +447,123 @@ def driver_duties_list(request):
 @permission_classes([AllowAny])
 def driver_duty_update_status(request, pk):
     """
-    Allows driver to update journey status (e.g. in_progress, completed).
+    Allows approved, assigned driver to:
+    1) Start journey (`in_progress`) with Base Fare + Driver Allowance.
+    2) Close / complete trip (`completed`) with Toll Charges + Other Charges & note.
     """
     driver = get_authenticated_driver(request)
     if not driver:
         return Response({'success': False, 'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
 
+    if not driver.documents_approved or driver.status not in ['active', 'on_duty']:
+        return Response({'success': False, 'error': 'Driver account is not approved for trip updates.'}, status=status.HTTP_403_FORBIDDEN)
+
     try:
-        booking = Booking.objects.get(pk=pk)
+        booking = Booking.objects.select_related('lead').get(pk=pk)
     except Booking.DoesNotExist:
         return Response({'success': False, 'error': 'Booking voucher not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    new_status = request.data.get('status')
-    if new_status in ['in_progress', 'completed']:
-        booking.status = new_status
-        history = getattr(booking, 'status_history', []) or []
+    clean_p = clean_phone(driver.phone)
+    is_assigned = (booking.driver_id == driver.id) or (booking.driver_phone and clean_phone(booking.driver_phone) == clean_p)
+    if not is_assigned:
+        return Response({'success': False, 'error': 'Permission denied. This duty is not assigned to you.'}, status=status.HTTP_403_FORBIDDEN)
+
+    if booking.status == 'cancelled':
+        return Response({'success': False, 'error': 'Cancelled bookings cannot be updated.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    data = request.data
+    new_status = data.get('status')
+    if new_status not in ['in_progress', 'completed']:
+        return Response({'success': False, 'error': 'Invalid status update.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    prev_status = booking.status
+    history = getattr(booking, 'status_history', []) or []
+
+    if new_status == 'in_progress':
+        # Trip starts with Base Fare + Driver Allowance
+        req_base = data.get('baseFare')
+        req_allowance = data.get('driverAllowance')
+        for val_name, val in [('baseFare', req_base), ('driverAllowance', req_allowance)]:
+            if val is not None and float(val or 0) < 0:
+                return Response({'success': False, 'error': f'{val_name} cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        snap = apply_booking_billing_update(
+            booking,
+            base_fare=req_base,
+            driver_allowance=req_allowance,
+        )
+        if not booking.started_at:
+            booking.started_at = timezone.now()
+        booking.status = 'in_progress'
+        if booking.driver_id is None:
+            booking.driver = driver
         history.append({
-            'from': booking.status,
-            'to': new_status,
+            'from': prev_status,
+            'to': 'in_progress',
             'timestamp': timezone.now().isoformat(),
-            'note': f"Driver {driver.name} marked trip as {new_status}",
+            'note': (
+                f"Driver {driver.name} started trip "
+                f"(Base Fare ₹{snap['baseFare']} + Driver Allowance ₹{snap['driverAllowance']} = ₹{snap['startingTotal']})"
+            ),
         })
         booking.status_history = history
         booking.save()
 
-        if new_status == 'completed':
-            driver.total_trips = (driver.total_trips or 0) + 1
-            driver.status = 'active'
-            driver.save(update_fields=['total_trips', 'status'])
-        elif new_status == 'in_progress':
-            driver.status = 'on_duty'
-            driver.save(update_fields=['status'])
+        driver.status = 'on_duty'
+        driver.save(update_fields=['status'])
 
-        return Response({'success': True, 'bookingStatus': booking.status})
+        return Response({
+            'success': True,
+            'bookingStatus': booking.status,
+            'billing': snap,
+        })
 
-    return Response({'success': False, 'error': 'Invalid status update.'}, status=status.HTTP_400_BAD_REQUEST)
+    # new_status == 'completed' (Closing trip with Toll & Other charges)
+    try:
+        toll_val = data.get('tollCharges', booking.toll_charges or 0)
+        other_val = data.get('otherCharges', booking.other_charges or 0)
+        if float(toll_val or 0) < 0 or float(other_val or 0) < 0:
+            return Response({'success': False, 'error': 'Toll and other charges cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+    except (ValueError, TypeError):
+        return Response({'success': False, 'error': 'Please enter valid numeric amounts for toll and other charges.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    snap = apply_booking_billing_update(
+        booking,
+        base_fare=data.get('baseFare'),
+        driver_allowance=data.get('driverAllowance'),
+        toll_charges=round_inr(toll_val),
+        other_charges=round_inr(other_val),
+        other_charges_note=data.get('otherChargesNote', booking.other_charges_note),
+    )
+    booking.status = 'completed'
+    booking.completed_at = timezone.now()
+    if booking.driver_id is None:
+        booking.driver = driver
+
+    extra_note = f" ({snap['otherChargesNote']})" if snap['otherChargesNote'] else ""
+    history.append({
+        'from': prev_status,
+        'to': 'completed',
+        'timestamp': timezone.now().isoformat(),
+        'note': (
+            f"Driver {driver.name} closed trip — Base ₹{snap['baseFare']}, "
+            f"Allowance ₹{snap['driverAllowance']}, Toll ₹{snap['tollCharges']}, "
+            f"Other ₹{snap['otherCharges']}{extra_note} | Final Total ₹{snap['actualFare']}"
+        ),
+    })
+    booking.status_history = history
+    booking.save()
+
+    if prev_status != 'completed':
+        driver.total_trips = (driver.total_trips or 0) + 1
+    driver.status = 'active'
+    driver.save(update_fields=['total_trips', 'status'])
+
+    return Response({
+        'success': True,
+        'bookingStatus': booking.status,
+        'billing': snap,
+    })
 
 
 # ============================================================================
@@ -615,6 +723,17 @@ def customer_bookings_list(request):
         
         # Privacy guard: only reveal driver phone and vehicle number if driver is actively assigned or trip ongoing/completed
         has_driver = bool(b and b.driver_name and b.status in ['driver_assigned', 'in_progress', 'completed'])
+        billing = get_booking_billing_snapshot(b) if b else {
+            'baseFare': round_inr(l.estimated_fare),
+            'driverAllowance': 0,
+            'startingTotal': round_inr(l.estimated_fare),
+            'tollCharges': 0,
+            'otherCharges': 0,
+            'otherChargesNote': '',
+            'actualFare': round_inr(l.estimated_fare),
+            'advancePaid': 0,
+            'balanceAmount': round_inr(l.estimated_fare),
+        }
 
         trips.append({
             'id': b.id if b else l.id,
@@ -637,9 +756,8 @@ def customer_bookings_list(request):
             'driverName': b.driver_name if has_driver else None,
             'driverPhone': b.driver_phone if has_driver else None,
             'vehicleNumber': b.vehicle_number if has_driver else None,
-            'fare': int(round(float(b.actual_fare if b and b.actual_fare else l.estimated_fare or 0))),
-            'advancePaid': int(round(float(b.advance_paid if b else 0))),
-            'balanceAmount': int(round(float(b.balance_amount if b else (b.actual_fare if b and b.actual_fare else l.estimated_fare or 0)))),
+            'fare': billing['actualFare'],
+            **billing,
             'cancellationRequested': getattr(b, 'cancellation_requested', False) if b else False,
             'cancellationRequestReason': getattr(b, 'cancellation_request_reason', None) if b else None,
             'customerRating': getattr(b, 'customer_rating', None) if b else None,

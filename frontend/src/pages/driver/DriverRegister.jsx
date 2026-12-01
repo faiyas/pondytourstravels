@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { toast } from "sonner";
 import { driverRegister, setDriverSession } from "../../api";
-import { Car, User, Phone, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { Car, User, Phone, Lock, KeyRound, Eye, EyeOff, ArrowRight, ShieldCheck, CheckCircle2 } from "lucide-react";
 
 export default function DriverRegister() {
   const navigate = useNavigate();
@@ -11,6 +11,7 @@ export default function DriverRegister() {
     phone: "",
     password: "",
     confirmPassword: "",
+    recoveryPin: "",
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -34,6 +35,10 @@ export default function DriverRegister() {
       toast.error("Passwords do not match");
       return;
     }
+    if (formData.recoveryPin && formData.recoveryPin.length !== 4) {
+      toast.error("Security PIN must be exactly 4 digits");
+      return;
+    }
 
     setLoading(true);
     try {
@@ -42,6 +47,7 @@ export default function DriverRegister() {
         phone: cleanP,
         password: formData.password,
         confirmPassword: formData.confirmPassword,
+        recoveryPin: formData.recoveryPin,
       });
 
       if (res.success && res.token) {
@@ -153,6 +159,26 @@ export default function DriverRegister() {
                     className="w-full px-3.5 py-3 bg-background border border-border rounded-2xl text-xs font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
                   />
                 </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground">
+                  4-Digit Security PIN (Optional)
+                </label>
+                <span className="text-[10px] text-muted-foreground font-semibold">For password reset</span>
+              </div>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-primary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="password"
+                  maxLength={4}
+                  placeholder="4-digit PIN (e.g. 1234)"
+                  value={formData.recoveryPin}
+                  onChange={(e) => setFormData({ ...formData, recoveryPin: e.target.value.replace(/\D/g, "") })}
+                  className="w-full pl-10 pr-4 py-2.5 bg-background border border-border rounded-2xl text-xs font-bold tracking-widest text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
               </div>
             </div>
 

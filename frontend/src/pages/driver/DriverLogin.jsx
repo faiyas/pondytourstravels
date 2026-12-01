@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { toast } from "sonner";
 import { driverLogin, driverResetPassword, setDriverSession } from "../../api";
-import { Car, Phone, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, HelpCircle } from "lucide-react";
+import { Car, Phone, Lock, KeyRound, MessageCircle, Eye, EyeOff, ArrowRight, ShieldCheck, HelpCircle } from "lucide-react";
 
 export default function DriverLogin() {
   const navigate = useNavigate();
@@ -14,6 +14,9 @@ export default function DriverLogin() {
   // Forgot password state
   const [showForgot, setShowForgot] = useState(false);
   const [resetPhone, setResetPhone] = useState("");
+  const [resetMethod, setResetMethod] = useState("pin"); // 'pin' | 'current'
+  const [recoveryPin, setRecoveryPin] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetting, setResetting] = useState(false);
@@ -71,6 +74,8 @@ export default function DriverLogin() {
         phone: resetPhone,
         newPassword,
         confirmPassword,
+        recoveryPin: resetMethod === "pin" ? recoveryPin : "",
+        currentPassword: resetMethod === "current" ? currentPassword : "",
       });
       if (res.success) {
         toast.success(res.message || "Password reset successful! Please log in.");
@@ -212,6 +217,67 @@ export default function DriverLogin() {
 
               <div>
                 <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground mb-1">
+                  Verification Method
+                </label>
+                <div className="grid grid-cols-2 gap-2 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setResetMethod("pin")}
+                    className={`py-2 px-2.5 rounded-xl border transition-colors ${
+                      resetMethod === "pin"
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-muted text-muted-foreground border-border"
+                    }`}
+                  >
+                    4-Digit Security PIN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResetMethod("current")}
+                    className={`py-2 px-2.5 rounded-xl border transition-colors ${
+                      resetMethod === "current"
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-muted text-muted-foreground border-border"
+                    }`}
+                  >
+                    Current Password
+                  </button>
+                </div>
+              </div>
+
+              {resetMethod === "pin" ? (
+                <div>
+                  <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground mb-1">
+                    4-Digit Security PIN
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    maxLength={4}
+                    placeholder="••••"
+                    value={recoveryPin}
+                    onChange={(e) => setRecoveryPin(e.target.value.replace(/\D/g, ""))}
+                    className="w-full px-3 py-2.5 bg-background border border-border rounded-xl text-xs font-bold tracking-widest text-center"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground mb-1">
+                    Current Password
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    placeholder="Enter current password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-background border border-border rounded-xl text-xs font-bold"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground mb-1">
                   New Password (min 6 chars)
                 </label>
                 <input
@@ -252,6 +318,24 @@ export default function DriverLogin() {
                   className="w-2/3 py-2.5 rounded-xl bg-primary text-primary-foreground font-black text-xs shadow-md"
                 >
                   {resetting ? "Updating..." : "Update Password"}
+                </button>
+              </div>
+
+              <div className="pt-2 border-t border-border text-center">
+                <button
+                  type="button"
+                  onClick={() =>
+                    window.open(
+                      `https://api.whatsapp.com/send?phone=919025232453&text=${encodeURIComponent(
+                        `Hello Pondy Dispatch Desk, I need help resetting my Driver Portal password for mobile: ${resetPhone || phone || ""}`
+                      )}`,
+                      "_blank"
+                    )
+                  }
+                  className="w-full py-2 px-3 rounded-xl bg-green-600/10 hover:bg-green-600/20 text-green-700 dark:text-green-400 font-bold text-xs flex items-center justify-center gap-1.5 border border-green-600/20"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Contact Dispatch Desk on WhatsApp</span>
                 </button>
               </div>
             </form>
