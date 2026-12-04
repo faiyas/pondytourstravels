@@ -91,8 +91,18 @@ class AdminRepository {
     return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
+  Future<Map<String, dynamic>> createDriver(Map<String, dynamic> payload) async {
+    final res = await _dio.post(ApiConfig.adminDrivers, data: payload);
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
   Future<Map<String, dynamic>> updateDriver(int id, Map<String, dynamic> payload) async {
     final res = await _dio.patch(ApiConfig.adminDriverDetail(id), data: payload);
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> deleteDriver(int id) async {
+    final res = await _dio.delete(ApiConfig.adminDriverDetail(id));
     return Map<String, dynamic>.from(res.data is Map ? res.data : {});
   }
 

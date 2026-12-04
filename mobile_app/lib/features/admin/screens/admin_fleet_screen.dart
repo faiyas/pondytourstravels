@@ -159,12 +159,168 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _openDriverCrudDialog(existing: d);
+                        },
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('Edit / Password'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: AppTheme.danger),
+                        onPressed: () async {
+                          final confirm = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dCtx) => AlertDialog(
+                              title: Text('Delete ${d['name']}?'),
+                              content: const Text('This removes the driver permanently.'),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('Cancel')),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  child: const Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirm == true) {
+                            await ref.read(adminRepositoryProvider).deleteDriver(d['id'] as int);
+                            if (ctx.mounted) {
+                              Navigator.pop(ctx);
+                              _loadAll();
+                            }
+                          }
+                        },
+                        icon: const Icon(Icons.delete_outline, size: 16),
+                        label: const Text('Delete'),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _openDriverCrudDialog({Map<String, dynamic>? existing}) async {
+    final isEdit = existing != null;
+    final nameCtrl = TextEditingController(text: (existing?['name'] ?? '').toString());
+    final phoneCtrl = TextEditingController(text: (existing?['phone'] ?? '').toString());
+    final pwdCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
+    final dlCtrl = TextEditingController(text: (existing?['licenseNumber'] ?? '').toString());
+    final modelCtrl = TextEditingController(text: (existing?['vehicleModel'] ?? '').toString());
+    final regCtrl = TextEditingController(text: (existing?['vehicleNumber'] ?? '').toString());
+    String status = (existing?['status'] ?? 'active').toString();
+    bool docsApproved = existing?['documentsApproved'] ?? true;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(isEdit ? 'Edit Driver & Password' : 'Register New Driver'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Driver Name *')),
+                const SizedBox(height: 8),
+                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile Number *')),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pwdCtrl,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: isEdit ? 'New Password (optional)' : 'Password (min 6 chars)',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pinCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: '4-Digit Security PIN (optional)'),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: dlCtrl, decoration: const InputDecoration(labelText: 'Driving License No')),
+                const SizedBox(height: 8),
+                TextField(controller: modelCtrl, decoration: const InputDecoration(labelText: 'Vehicle Model')),
+                const SizedBox(height: 8),
+                TextField(controller: regCtrl, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Vehicle Reg No')),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: status,
+                  decoration: const InputDecoration(labelText: 'Account Status'),
+                  items: const [
+                    DropdownMenuItem(value: 'active', child: Text('Active')),
+                    DropdownMenuItem(value: 'on_duty', child: Text('On Duty')),
+                    DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                    DropdownMenuItem(value: 'suspended', child: Text('Suspended')),
+                    DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                  ],
+                  onChanged: (v) => setS(() => status = v ?? status),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: docsApproved,
+                  title: const Text('Documents Approved', style: TextStyle(fontSize: 12)),
+                  onChanged: (v) => setS(() => docsApproved = v ?? true),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(isEdit ? 'Save Changes' : 'Register')),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true) return;
+    final payload = {
+      'name': nameCtrl.text.trim(),
+      'phone': phoneCtrl.text.trim(),
+      'licenseNumber': dlCtrl.text.trim().toUpperCase(),
+      'vehicleModel': modelCtrl.text.trim(),
+      'vehicleNumber': regCtrl.text.trim().toUpperCase(),
+      'status': status,
+      'documentsApproved': docsApproved,
+      if (pwdCtrl.text.trim().isNotEmpty) 'newPassword': pwdCtrl.text.trim(),
+      if (pinCtrl.text.trim().isNotEmpty) 'recoveryPin': pinCtrl.text.trim(),
+    };
+
+    final res = isEdit
+        ? await ref.read(adminRepositoryProvider).updateDriver(existing['id'] as int, payload)
+        : await ref.read(adminRepositoryProvider).createDriver(payload);
+    if (!mounted) return;
+    if (res['success'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isEdit ? 'Driver updated!' : 'Driver registered!'),
+          backgroundColor: AppTheme.success,
+        ),
+      );
+      _loadAll();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['error']?.toString() ?? 'Failed'),
+          backgroundColor: AppTheme.danger,
+        ),
+      );
+    }
   }
 
   Future<void> _openEditVehicleDialog(Map<String, dynamic> v) async {
@@ -238,27 +394,34 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _subTab == 0
-                    ? ListView.builder(
+                    ? ListView(
                         padding: const EdgeInsets.all(12),
-                        itemCount: _drivers.length,
-                        itemBuilder: (ctx, i) {
-                          final d = _drivers[i];
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            child: ListTile(
-                              title: Text(
-                                '${d['name']} (${d['vehicleNumber'] ?? 'No Cab'})',
-                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
-                              ),
-                              subtitle: Text(
-                                '${d['phone']} • Trips: ${d['totalTrips'] ?? 0} • AI: ${d['aiVerificationStatus'] ?? 'not_run'}',
-                                style: const TextStyle(fontSize: 11),
-                              ),
-                              trailing: StatusBadge(label: (d['status'] ?? 'pending').toString()),
-                              onTap: () => _openDriverKycSheet(d),
+                        children: [
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton.icon(
+                              onPressed: () => _openDriverCrudDialog(),
+                              icon: const Icon(Icons.person_add_alt_1, size: 16),
+                              label: const Text('Register Driver'),
                             ),
-                          );
-                        },
+                          ),
+                          const SizedBox(height: 8),
+                          ..._drivers.map((d) => Card(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                child: ListTile(
+                                  title: Text(
+                                    '${d['name']} (${d['vehicleNumber'] ?? 'No Cab'})',
+                                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
+                                  ),
+                                  subtitle: Text(
+                                    '${d['phone']} • Trips: ${d['totalTrips'] ?? 0} • AI: ${d['aiVerificationStatus'] ?? 'not_run'}',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  trailing: StatusBadge(label: (d['status'] ?? 'pending').toString()),
+                                  onTap: () => _openDriverKycSheet(d),
+                                ),
+                              )),
+                        ],
                       )
                     : _subTab == 1
                         ? ListView(

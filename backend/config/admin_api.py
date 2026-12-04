@@ -5,15 +5,17 @@ from rest_framework.authentication import TokenAuthentication, SessionAuthentica
 from rest_framework.response import Response
 from rest_framework.authtoken.models import Token
 from django.contrib.auth import authenticate
+from django.contrib.auth.hashers import make_password
 from django.utils import timezone
 from django.db.models import Q, Count
 from django.http import HttpResponse
 import csv
 import datetime
+import secrets
 
 from leads.models import Lead
 from bookings.models import Booking, Driver, Vehicle
-from bookings.driver_auth_api import serialize_driver_kyc_meta
+from bookings.driver_auth_api import serialize_driver_kyc_meta, clean_phone
 from bookings.nvidia_ai_verifier import verify_driver_vehicle_with_nvidia, get_nvidia_config
 from bookings.billing_utils import (
     split_initial_fare_and_allowance,
@@ -634,15 +636,43 @@ def admin_drivers_manage(request):
 
     if request.method == 'POST':
         data = request.data
+        name = (data.get('name') or '').strip()
+        raw_phone = (data.get('phone') or '').strip()
+        cleaned_p = clean_phone(raw_phone)
+        if not name or not raw_phone:
+            return Response({'success': False, 'error': 'Driver name and mobile number are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if cleaned_p and Driver.objects.filter(phone__endswith=cleaned_p).exists():
+            return Response({'success': False, 'error': 'A driver with this mobile number already exists.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_pwd = (data.get('newPassword') or data.get('password') or '').strip()
+        if raw_pwd and len(raw_pwd) < 6:
+            return Response({'success': False, 'error': 'Driver password must be at least 6 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        raw_pin = (data.get('recoveryPin') or '').strip()
+
+        docs_approved = bool(data.get('documentsApproved', True))
         try:
             driver = Driver.objects.create(
-                name=data.get('name', '').strip(),
-                phone=data.get('phone', '').strip(),
-                license_number=data.get('licenseNumber', '').strip(),
-                vehicle_model=data.get('vehicleModel', '').strip(),
-                vehicle_number=data.get('vehicleNumber', '').strip().upper(),
+                name=name,
+                phone=cleaned_p or raw_phone,
+                password_hash=make_password(raw_pwd) if raw_pwd else None,
+                recovery_pin_hash=make_password(raw_pin) if len(raw_pin) >= 4 else None,
+                session_token=secrets.token_hex(24),
+                city=(data.get('city') or 'Pondicherry').strip(),
+                address=(data.get('address') or '').strip() or None,
+                emergency_contact=(data.get('emergencyContact') or '').strip() or None,
+                experience_years=int(data.get('experienceYears') or 1),
+                license_number=(data.get('licenseNumber') or '').strip().upper(),
+                license_expiry=data.get('licenseExpiry') or None,
+                aadhaar_number=(data.get('aadhaarNumber') or '').strip() or None,
+                vehicle_category=data.get('vehicleCategory') or 'sedan',
+                vehicle_model=(data.get('vehicleModel') or '').strip(),
+                vehicle_number=(data.get('vehicleNumber') or '').strip().upper(),
+                rc_number=(data.get('rcNumber') or '').strip().upper() or None,
+                insurance_expiry=data.get('insuranceExpiry') or None,
+                fitness_expiry=data.get('fitnessExpiry') or None,
                 status=data.get('status', 'active'),
-                documents_approved=data.get('documentsApproved', True),
+                documents_approved=docs_approved,
+                onboarding_step=5 if docs_approved else 1,
             )
             return Response({'success': True, 'driver': {
                 'id': driver.id,
@@ -658,7 +688,7 @@ def admin_drivers_manage(request):
 @permission_classes([IsAuthenticated])
 def admin_driver_detail(request, pk):
     """
-    Update status, approve documents, or delete driver
+    Update driver details, password/PIN, approval status, or delete driver
     """
     try:
         driver = Driver.objects.get(pk=pk)
@@ -670,25 +700,68 @@ def admin_driver_detail(request, pk):
         return Response({'success': True, 'message': 'Driver deleted successfully'})
 
     data = request.data
+    new_pwd = (data.get('newPassword') or data.get('password') or '').strip()
+    if new_pwd:
+        if len(new_pwd) < 6:
+            return Response({'success': False, 'error': 'New password must be at least 6 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        driver.password_hash = make_password(new_pwd)
+        driver.session_token = secrets.token_hex(24)
+
+    new_pin = (data.get('recoveryPin') or '').strip()
+    if new_pin:
+        if len(new_pin) < 4:
+            return Response({'success': False, 'error': 'Security PIN must be at least 4 digits.'}, status=status.HTTP_400_BAD_REQUEST)
+        driver.recovery_pin_hash = make_password(new_pin)
+
     if 'status' in data:
         driver.status = data['status']
     if 'documentsApproved' in data:
         driver.documents_approved = bool(data['documentsApproved'])
+        if driver.documents_approved and (driver.onboarding_step or 1) < 5:
+            driver.onboarding_step = 5
     if 'adminReviewNotes' in data:
         driver.admin_review_notes = data['adminReviewNotes']
-    if 'name' in data:
-        driver.name = data['name']
-    if 'phone' in data:
-        driver.phone = data['phone']
+    if 'name' in data and (data['name'] or '').strip():
+        driver.name = data['name'].strip()
+    if 'phone' in data and (data['phone'] or '').strip():
+        cleaned_p = clean_phone(data['phone'])
+        target_p = cleaned_p or data['phone'].strip()
+        if cleaned_p and Driver.objects.filter(phone__endswith=cleaned_p).exclude(pk=driver.pk).exists():
+            return Response({'success': False, 'error': 'Another driver already uses this mobile number.'}, status=status.HTTP_400_BAD_REQUEST)
+        driver.phone = target_p
+    if 'city' in data:
+        driver.city = (data['city'] or 'Pondicherry').strip()
+    if 'address' in data:
+        driver.address = (data['address'] or '').strip() or None
+    if 'emergencyContact' in data:
+        driver.emergency_contact = (data['emergencyContact'] or '').strip() or None
+    if 'experienceYears' in data and data['experienceYears'] not in (None, ''):
+        driver.experience_years = int(data['experienceYears'])
     if 'licenseNumber' in data:
-        driver.license_number = data['licenseNumber']
+        driver.license_number = (data['licenseNumber'] or '').strip().upper()
+    if 'licenseExpiry' in data:
+        driver.license_expiry = data['licenseExpiry'] or None
+    if 'aadhaarNumber' in data:
+        driver.aadhaar_number = (data['aadhaarNumber'] or '').strip() or None
+    if 'vehicleCategory' in data and data['vehicleCategory']:
+        driver.vehicle_category = data['vehicleCategory']
     if 'vehicleModel' in data:
-        driver.vehicle_model = data['vehicleModel']
+        driver.vehicle_model = (data['vehicleModel'] or '').strip()
     if 'vehicleNumber' in data:
-        driver.vehicle_number = data['vehicleNumber'].upper()
+        driver.vehicle_number = (data['vehicleNumber'] or '').strip().upper()
+    if 'rcNumber' in data:
+        driver.rc_number = (data['rcNumber'] or '').strip().upper() or None
+    if 'insuranceExpiry' in data:
+        driver.insurance_expiry = data['insuranceExpiry'] or None
+    if 'fitnessExpiry' in data:
+        driver.fitness_expiry = data['fitnessExpiry'] or None
 
     driver.save()
-    return Response({'success': True, 'driverId': driver.id})
+    return Response({
+        'success': True,
+        'driverId': driver.id,
+        'passwordUpdated': bool(new_pwd),
+    })
 
 
 @api_view(['POST'])

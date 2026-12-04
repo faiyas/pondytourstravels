@@ -298,6 +298,8 @@ export default function AdminDashboard() {
   const [driverSearch, setDriverSearch] = useState("");
   const [driverStatusFilter, setDriverStatusFilter] = useState("all");
   const [driverModalOpen, setDriverModalOpen] = useState(false);
+  const [editingDriver, setEditingDriver] = useState(null);
+  const [showDriverPassword, setShowDriverPassword] = useState(false);
   const [savingDriver, setSavingDriver] = useState(false);
   const [reviewingDriver, setReviewingDriver] = useState(null);
   const [reviewNotes, setReviewNotes] = useState("");
@@ -306,9 +308,20 @@ export default function AdminDashboard() {
   const [newDriver, setNewDriver] = useState({
     name: "",
     phone: "",
+    newPassword: "",
+    recoveryPin: "",
+    city: "Pondicherry",
+    emergencyContact: "",
+    experienceYears: 1,
     licenseNumber: "",
+    licenseExpiry: "",
+    aadhaarNumber: "",
+    vehicleCategory: "sedan",
     vehicleModel: "",
     vehicleNumber: "",
+    rcNumber: "",
+    insuranceExpiry: "",
+    fitnessExpiry: "",
     status: "active",
     documentsApproved: true,
   });
@@ -765,32 +778,101 @@ Have a pleasant and safe journey with us!
     }
   };
 
-  // Driver Management Handlers
-  const handleCreateDriver = async (e) => {
+  // Driver Management Handlers (Full CRUD + Admin Password Reset)
+  const openCreateDriverModal = () => {
+    setEditingDriver(null);
+    setShowDriverPassword(false);
+    setNewDriver({
+      name: "",
+      phone: "",
+      newPassword: "",
+      recoveryPin: "",
+      city: "Pondicherry",
+      emergencyContact: "",
+      experienceYears: 1,
+      licenseNumber: "",
+      licenseExpiry: "",
+      aadhaarNumber: "",
+      vehicleCategory: "sedan",
+      vehicleModel: "",
+      vehicleNumber: "",
+      rcNumber: "",
+      insuranceExpiry: "",
+      fitnessExpiry: "",
+      status: "active",
+      documentsApproved: true,
+    });
+    setDriverModalOpen(true);
+  };
+
+  const openEditDriverModal = (d) => {
+    setEditingDriver(d);
+    setShowDriverPassword(false);
+    setNewDriver({
+      name: d.name || "",
+      phone: d.phone || "",
+      newPassword: "",
+      recoveryPin: "",
+      city: d.city || "Pondicherry",
+      emergencyContact: d.emergencyContact || "",
+      experienceYears: d.experienceYears ?? 1,
+      licenseNumber: d.licenseNumber || "",
+      licenseExpiry: d.licenseExpiry || "",
+      aadhaarNumber: d.aadhaarNumber || "",
+      vehicleCategory: d.vehicleCategory || "sedan",
+      vehicleModel: d.vehicleModel || "",
+      vehicleNumber: d.vehicleNumber || "",
+      rcNumber: d.rcNumber || "",
+      insuranceExpiry: d.insuranceExpiry || "",
+      fitnessExpiry: d.fitnessExpiry || "",
+      status: d.status || "active",
+      documentsApproved: Boolean(d.documentsApproved),
+    });
+    setDriverModalOpen(true);
+  };
+
+  const handleCreateOrUpdateDriver = async (e) => {
     e.preventDefault();
     if (!newDriver.name || !newDriver.phone) {
       toast.error("Driver Name and Phone are required");
       return;
     }
+    if (newDriver.newPassword && newDriver.newPassword.trim().length < 6) {
+      toast.error("Driver password must be at least 6 characters");
+      return;
+    }
     setSavingDriver(true);
-    const res = await createAdminDriver(newDriver);
+    const res = editingDriver
+      ? await updateAdminDriver(editingDriver.id, newDriver)
+      : await createAdminDriver(newDriver);
     if (res.success) {
-      toast.success(`Driver ${newDriver.name} registered successfully`);
+      toast.success(
+        editingDriver
+          ? newDriver.newPassword
+            ? `Driver ${newDriver.name} updated & password reset`
+            : `Driver ${newDriver.name} updated successfully`
+          : `Driver ${newDriver.name} registered successfully`
+      );
       setDriverModalOpen(false);
-      setNewDriver({
-        name: "",
-        phone: "",
-        licenseNumber: "",
-        vehicleModel: "",
-        vehicleNumber: "",
-        status: "active",
-        documentsApproved: true,
-      });
+      setEditingDriver(null);
       loadDrivers();
     } else {
-      toast.error(res.error || "Failed to register driver");
+      toast.error(res.error || "Failed to save driver");
     }
     setSavingDriver(false);
+  };
+
+  const handleDeleteDriver = async (d) => {
+    if (!window.confirm(`Delete driver "${d.name}" (${d.phone}) permanently?`)) {
+      return;
+    }
+    const res = await deleteAdminDriver(d.id);
+    if (res.success) {
+      toast.success(`Driver ${d.name} removed`);
+      setDrivers((prev) => prev.filter((item) => item.id !== d.id));
+    } else {
+      toast.error(res.error || "Failed to delete driver");
+    }
   };
 
   const handleUpdateDriverStatus = async (driverId, newStatus) => {
@@ -1821,7 +1903,7 @@ Have a pleasant and safe journey with us!
               </div>
 
               <button
-                onClick={() => setDriverModalOpen(true)}
+                onClick={openCreateDriverModal}
                 className="bg-primary hover:bg-primary/95 text-primary-foreground font-black px-4 py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all"
               >
                 <Plus className="w-4 h-4" />
@@ -1942,12 +2024,12 @@ Have a pleasant and safe journey with us!
                         </div>
                       </div>
 
-                      {/* Status Toggle & Quick Actions */}
-                      <div className="mt-4 pt-3 flex items-center gap-2 border-t border-border">
+                      {/* Status Toggle & Full CRUD Actions */}
+                      <div className="mt-4 pt-3 flex flex-wrap items-center gap-1.5 border-t border-border">
                         <select
                           value={d.status}
                           onChange={(e) => handleUpdateDriverStatus(d.id, e.target.value)}
-                          className="flex-1 bg-background border border-border rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none"
+                          className="flex-1 min-w-[110px] bg-background border border-border rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none"
                         >
                           <option value="active">🟢 Active</option>
                           <option value="on_duty">🔵 On Duty</option>
@@ -1955,9 +2037,27 @@ Have a pleasant and safe journey with us!
                           <option value="suspended">🔴 Suspended</option>
                         </select>
 
+                        <button
+                          type="button"
+                          onClick={() => openEditDriverModal(d)}
+                          className="p-2 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary transition-colors"
+                          title="Edit Driver & Change Password"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDriver(d)}
+                          className="p-2 rounded-xl bg-destructive/10 hover:bg-destructive/20 text-destructive transition-colors"
+                          title="Delete Driver"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+
                         <a
                           href={`tel:${d.phone}`}
-                          className="p-2.5 rounded-xl border border-border hover:bg-muted text-muted-foreground hover:text-primary transition-colors"
+                          className="p-2 rounded-xl border border-border hover:bg-muted text-muted-foreground hover:text-primary transition-colors"
                           title="Call Driver"
                         >
                           <Phone className="w-4 h-4" />
@@ -1969,7 +2069,7 @@ Have a pleasant and safe journey with us!
                           )}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="p-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white transition-colors"
+                          className="p-2 rounded-xl bg-green-600 hover:bg-green-700 text-white transition-colors"
                           title="WhatsApp Driver"
                         >
                           <MessageCircle className="w-4 h-4" />
@@ -3111,66 +3211,146 @@ Have a pleasant and safe journey with us!
       )}
 
       {/* ============================================================== */}
-      {/* MODAL 2: REGISTER NEW DRIVER MODAL                             */}
+      {/* MODAL 2: REGISTER / EDIT DRIVER & PASSWORD CRUD MODAL          */}
       {/* ============================================================== */}
       {driverModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-card border border-border rounded-3xl p-5 sm:p-7 max-w-md w-full shadow-2xl animate-fade-in max-h-[88vh] overflow-y-auto">
+          <div className="bg-card border border-border rounded-3xl p-5 sm:p-7 max-w-lg w-full shadow-2xl animate-fade-in max-h-[88vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3.5 border-b border-border mb-4">
-              <h3 className="text-base sm:text-lg font-black text-foreground">Register New Driver</h3>
+              <h3 className="text-base sm:text-lg font-black text-foreground flex items-center gap-2">
+                <UserCheck className="w-5 h-5 text-primary" />
+                <span>{editingDriver ? "Edit Driver & Reset Password" : "Register New Driver"}</span>
+              </h3>
               <button
-                onClick={() => setDriverModalOpen(false)}
+                onClick={() => {
+                  setDriverModalOpen(false);
+                  setEditingDriver(null);
+                }}
                 className="p-1.5 text-muted-foreground hover:text-foreground rounded-lg"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateDriver} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
-                  Driver Full Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="E.g. Murugan K"
-                  value={newDriver.name}
-                  onChange={(e) => setNewDriver({ ...newDriver, name: e.target.value })}
-                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
-                />
+            <form onSubmit={handleCreateOrUpdateDriver} className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                    Driver Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="E.g. Murugan K"
+                    value={newDriver.name}
+                    onChange={(e) => setNewDriver({ ...newDriver, name: e.target.value })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                    Mobile Number *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="9840123456"
+                    value={newDriver.phone}
+                    onChange={(e) => setNewDriver({ ...newDriver, phone: e.target.value })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
-                  Mobile Number *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="+91 98401 23456"
-                  value={newDriver.phone}
-                  onChange={(e) => setNewDriver({ ...newDriver, phone: e.target.value })}
-                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
-                  Driving License Number
-                </label>
-                <input
-                  type="text"
-                  placeholder="PY-01-20180005678"
-                  value={newDriver.licenseNumber}
-                  onChange={(e) => setNewDriver({ ...newDriver, licenseNumber: e.target.value.toUpperCase() })}
-                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold uppercase"
-                />
+              {/* Admin Password & PIN Management Box */}
+              <div className="bg-muted/50 border border-border rounded-2xl p-3 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-black uppercase text-primary">
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>{editingDriver ? "Change Driver Portal / App Password" : "Set Driver Login Password"}</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-muted-foreground mb-1">
+                      {editingDriver ? "New Password (Optional)" : "Login Password (min 6 chars)"}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showDriverPassword ? "text" : "password"}
+                        placeholder={editingDriver ? "Leave blank to keep existing" : "Min 6 characters"}
+                        value={newDriver.newPassword}
+                        onChange={(e) => setNewDriver({ ...newDriver, newPassword: e.target.value })}
+                        className="w-full pl-3 pr-9 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowDriverPassword((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                      >
+                        {showDriverPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-muted-foreground mb-1">
+                      Security PIN (4-Digit Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      placeholder={editingDriver ? "Leave blank to keep" : "E.g. 4321"}
+                      value={newDriver.recoveryPin}
+                      onChange={(e) => setNewDriver({ ...newDriver, recoveryPin: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                    />
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                    Driving License No
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="PY-01-20180005678"
+                    value={newDriver.licenseNumber}
+                    onChange={(e) => setNewDriver({ ...newDriver, licenseNumber: e.target.value.toUpperCase() })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                    City
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Pondicherry"
+                    value={newDriver.city}
+                    onChange={(e) => setNewDriver({ ...newDriver, city: e.target.value })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-muted-foreground mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={newDriver.vehicleCategory}
+                    onChange={(e) => setNewDriver({ ...newDriver, vehicleCategory: e.target.value })}
+                    className="w-full px-2.5 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  >
+                    <option value="sedan">Sedan</option>
+                    <option value="muv">MUV</option>
+                    <option value="innova">Innova</option>
+                    <option value="crysta">Crysta</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-muted-foreground mb-1">
                     Vehicle Model
                   </label>
                   <input
@@ -3178,11 +3358,11 @@ Have a pleasant and safe journey with us!
                     placeholder="Maruti Dzire"
                     value={newDriver.vehicleModel}
                     onChange={(e) => setNewDriver({ ...newDriver, vehicleModel: e.target.value })}
-                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                    className="w-full px-2.5 py-2 bg-background border border-border rounded-xl text-xs font-bold"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                  <label className="block text-[11px] font-bold uppercase text-muted-foreground mb-1">
                     Vehicle Reg No
                   </label>
                   <input
@@ -3190,30 +3370,46 @@ Have a pleasant and safe journey with us!
                     placeholder="PY-01-CB-4521"
                     value={newDriver.vehicleNumber}
                     onChange={(e) => setNewDriver({ ...newDriver, vehicleNumber: e.target.value.toUpperCase() })}
-                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold uppercase"
+                    className="w-full px-2.5 py-2 bg-background border border-border rounded-xl text-xs font-bold uppercase"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
-                  Account Status
+              <div className="grid grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                    Account Status
+                  </label>
+                  <select
+                    value={newDriver.status}
+                    onChange={(e) => setNewDriver({ ...newDriver, status: e.target.value })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  >
+                    <option value="active">Active & Ready</option>
+                    <option value="on_duty">On Duty</option>
+                    <option value="pending">Pending Approval</option>
+                    <option value="suspended">Suspended</option>
+                    <option value="rejected">Rejected</option>
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 text-xs font-bold text-foreground pt-4 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(newDriver.documentsApproved)}
+                    onChange={(e) => setNewDriver({ ...newDriver, documentsApproved: e.target.checked })}
+                    className="rounded"
+                  />
+                  <span>Documents Approved</span>
                 </label>
-                <select
-                  value={newDriver.status}
-                  onChange={(e) => setNewDriver({ ...newDriver, status: e.target.value })}
-                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
-                >
-                  <option value="active">Active & Ready</option>
-                  <option value="pending">Pending Document Approval</option>
-                  <option value="suspended">Suspended</option>
-                </select>
               </div>
 
               <div className="pt-2 flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setDriverModalOpen(false)}
+                  onClick={() => {
+                    setDriverModalOpen(false);
+                    setEditingDriver(null);
+                  }}
                   className="w-1/3 py-2.5 rounded-xl border border-border text-foreground font-bold text-xs"
                 >
                   Cancel
@@ -3223,7 +3419,11 @@ Have a pleasant and safe journey with us!
                   disabled={savingDriver}
                   className="w-2/3 py-2.5 rounded-xl bg-primary text-primary-foreground font-black text-xs shadow-md"
                 >
-                  {savingDriver ? "Registering..." : "Register Driver"}
+                  {savingDriver
+                    ? "Saving..."
+                    : editingDriver
+                    ? "Save Driver Changes"
+                    : "Register Driver"}
                 </button>
               </div>
             </form>
