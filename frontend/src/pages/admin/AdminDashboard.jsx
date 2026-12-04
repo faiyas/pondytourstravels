@@ -31,6 +31,7 @@ import {
   importPartnerBookings,
 } from "../../api";
 import { toast } from "sonner";
+import { AdminLiveFleetMapTab } from "../../components/LiveFleetMap";
 import {
   ShieldCheck,
   Users,
@@ -1270,6 +1271,7 @@ Have a pleasant and safe journey with us!
             {[
               { id: "leads", label: "Enquiries & Leads", icon: Users, count: stats.todayLeads },
               { id: "bookings", label: "Bookings & Dispatch", icon: Car, count: stats.pendingBookings },
+              { id: "livemap", label: "Live Fleet Map", icon: MapPin },
               { id: "drivers", label: "Drivers", icon: UserCheck, count: drivers.length },
               { id: "vehicles", label: "Vehicles", icon: Layers, count: vehicles.length },
               { id: "pricing", label: "Vehicle Pricing", icon: IndianRupee },
@@ -1304,6 +1306,11 @@ Have a pleasant and safe journey with us!
             })}
           </div>
         </div>
+
+        {/* ============================================================== */}
+        {/* TAB 2B: LIVE FLEET GPS MAP                                     */}
+        {/* ============================================================== */}
+        {activeTab === "livemap" && <AdminLiveFleetMapTab />}
 
         {/* ============================================================== */}
         {/* TAB 1: ENQUIRIES & LEADS                                       */}

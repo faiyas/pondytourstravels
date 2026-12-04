@@ -9,6 +9,7 @@ import {
   customerSubmitFeedback 
 } from "../../api";
 import { toast } from "sonner";
+import { CustomerLiveTrackModal } from "../../components/LiveFleetMap";
 import { 
   Car, 
   Calendar, 
@@ -28,7 +29,8 @@ import {
   Layers, 
   ArrowRight,
   Luggage,
-  Users
+  Users,
+  Navigation
 } from "lucide-react";
 
 const roundVal = (val) => Math.round(Number(val) || 0);
@@ -57,6 +59,7 @@ export default function CustomerDashboard() {
 
   // Feedback Modal State
   const [feedbackTrip, setFeedbackTrip] = useState(null);
+  const [trackingTrip, setTrackingTrip] = useState(null);
   const [rating, setRating] = useState(5);
   const [feedbackText, setFeedbackText] = useState("");
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
@@ -508,6 +511,17 @@ export default function CustomerDashboard() {
 
                   {/* Bottom Action Buttons */}
                   <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                    {["driver_assigned", "in_progress"].includes(trip.status) && (
+                      <button
+                        type="button"
+                        onClick={() => setTrackingTrip(trip)}
+                        className="py-1.5 px-3 rounded-xl bg-primary hover:bg-primary/95 text-primary-foreground font-black text-xs flex items-center gap-1.5 shadow-sm"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        <span>Track Live Cab</span>
+                      </button>
+                    )}
+
                     {/* Cancellation Trigger */}
                     {!isCancelled && !isCompleted && !trip.cancellationRequested && (
                       <button
@@ -710,6 +724,13 @@ export default function CustomerDashboard() {
             </form>
           </div>
         </div>
+      )}
+      {trackingTrip && (
+        <CustomerLiveTrackModal
+          bookingId={trackingTrip.id}
+          bookingCode={trackingTrip.bookingId}
+          onClose={() => setTrackingTrip(null)}
+        />
       )}
     </div>
   );

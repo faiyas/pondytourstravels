@@ -504,6 +504,19 @@ export async function fetchAdminReports(params = {}) {
   }
 }
 
+export async function fetchAdminDriverLocations(onlineOnly = false) {
+  try {
+    const url = new URL(`${API_BASE}/api/admin/drivers/locations/`, window.location.origin);
+    if (onlineOnly) url.searchParams.set("onlineOnly", "true");
+    const res = await fetch(url.toString(), {
+      headers: getAuthHeaders(),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, drivers: [], error: err.message };
+  }
+}
+
 export async function downloadAdminReportsCsv(reportType = "bookings", params = {}) {
   try {
     const url = new URL(`${API_BASE}/api/admin/reports/export/`, window.location.origin);
@@ -689,6 +702,19 @@ export async function updateDriverDutyStatus(dutyId, newStatus, extraPayload = {
   }
 }
 
+export async function updateDriverLiveLocation(payload) {
+  try {
+    const res = await fetch(`${API_BASE}/api/driver/location/`, {
+      method: "POST",
+      headers: getDriverAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
 // ============================================================================
 // CUSTOMER AUTHENTICATION (MOBILE + PASSWORD - NO EMAIL DEPENDENCY)
 // ============================================================================
@@ -800,6 +826,17 @@ export async function customerSubmitFeedback(bookingId, rating, feedback) {
     return await res.json();
   } catch (err) {
     return { success: false, error: err.message };
+  }
+}
+
+export async function trackCustomerDriverLocation(bookingId) {
+  try {
+    const res = await fetch(`${API_BASE}/api/customer/bookings/${bookingId}/track/`, {
+      headers: getCustomerAuthHeaders(),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, canTrack: false, error: err.message };
   }
 }
 

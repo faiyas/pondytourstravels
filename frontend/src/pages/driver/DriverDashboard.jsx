@@ -5,6 +5,7 @@ import {
   fetchDriverProfile,
   fetchDriverDuties,
   updateDriverDutyStatus,
+  updateDriverLiveLocation,
   clearDriverSession,
   isDriverLoggedIn,
 } from "../../api";
@@ -29,6 +30,7 @@ import {
   X,
   Play,
   Receipt,
+  Navigation,
 } from "lucide-react";
 
 const roundInr = (val) => Math.max(0, Math.round(Number(val) || 0));
@@ -50,6 +52,16 @@ export default function DriverDashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dutyFilter, setDutyFilter] = useState("active"); // 'active' | 'completed' | 'all'
+
+  // Live GPS Sharing State (broadcasts while Driver portal is open)
+  const [gpsEnabled, setGpsEnabled] = useState(true);
+  const [gpsState, setGpsState] = useState({
+    tracking: false,
+    lat: null,
+    lng: null,
+    lastAt: null,
+    error: "",
+  });
 
   // Start Trip Modal State (Base Fare + Driver Allowance)
   const [startingDuty, setStartingDuty] = useState(null);
@@ -95,6 +107,80 @@ export default function DriverDashboard() {
     }
     loadData();
   }, [navigate, loadData]);
+
+  // Broadcast driver GPS while web portal is open and toggle is enabled
+  useEffect(() => {
+    if (!isDriverLoggedIn() || !driver || !gpsEnabled) {
+      return;
+    }
+    if (!("geolocation" in navigator)) {
+      setGpsState((prev) => ({
+        ...prev,
+        tracking: false,
+        error: "Browser geolocation not supported.",
+      }));
+      return;
+    }
+
+    const pushPing = () => {
+      if (document.visibilityState === "hidden") return;
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const { latitude, longitude, heading, speed } = pos.coords;
+          const speedKmh = speed != null ? Math.max(0, speed * 3.6) : 0;
+          await updateDriverLiveLocation({
+            latitude,
+            longitude,
+            heading: heading ?? 0,
+            speedKmh,
+            isOnline: true,
+          });
+          setGpsState({
+            tracking: true,
+            lat: latitude,
+            lng: longitude,
+            lastAt: new Date().toLocaleTimeString(),
+            error: "",
+          });
+        },
+        (err) => {
+          setGpsState((prev) => ({
+            ...prev,
+            tracking: false,
+            error:
+              err.code === 1
+                ? "Allow browser location permission so Dispatch Admin can track your cab."
+                : "Unable to read GPS coordinates.",
+          }));
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 }
+      );
+    };
+
+    pushPing();
+    const timer = setInterval(pushPing, 15000);
+    const onUnload = () => {
+      updateDriverLiveLocation({ isOnline: false });
+    };
+    window.addEventListener("pagehide", onUnload);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("pagehide", onUnload);
+    };
+  }, [driver, gpsEnabled]);
+
+  const handleToggleGps = async () => {
+    if (gpsEnabled) {
+      setGpsEnabled(false);
+      setGpsState((prev) => ({ ...prev, tracking: false }));
+      await updateDriverLiveLocation({ isOnline: false });
+      toast.info("Live GPS sharing paused");
+    } else {
+      setGpsEnabled(true);
+      toast.success("Live GPS sharing enabled");
+    }
+  };
 
   const handleOpenStartModal = (duty) => {
     setStartingDuty(duty);
@@ -156,7 +242,8 @@ export default function DriverDashboard() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await updateDriverLiveLocation({ isOnline: false });
     clearDriverSession();
     toast.success("Logged out successfully");
     navigate("/driver/login");
@@ -276,6 +363,55 @@ export default function DriverDashboard() {
               Edit KYC
             </Link>
           </div>
+        </div>
+
+        {/* Live GPS Broadcasting Card */}
+        <div
+          className={`rounded-2xl p-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            gpsEnabled && gpsState.tracking
+              ? "bg-green-500/10 border-green-500/30"
+              : "bg-card border-border"
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                gpsEnabled && gpsState.tracking
+                  ? "bg-green-600 text-white"
+                  : "bg-muted text-muted-foreground"
+              }`}
+            >
+              <Navigation className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-xs font-black text-foreground">
+                {gpsEnabled && gpsState.tracking
+                  ? "Live GPS Sharing ON (Visible to Dispatch Admin)"
+                  : gpsEnabled
+                  ? "Waiting for Browser GPS Permission..."
+                  : "Live GPS Sharing OFF"}
+              </p>
+              <p className="text-[11px] text-muted-foreground font-semibold">
+                {gpsState.error
+                  ? gpsState.error
+                  : gpsState.lat != null
+                  ? `Coords: ${gpsState.lat.toFixed(4)}, ${gpsState.lng.toFixed(4)} • Last ping ${gpsState.lastAt}`
+                  : "Updates automatically every 15s while Driver Portal stays open"}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleGps}
+            className={`px-3.5 py-2 rounded-xl text-xs font-black transition-colors shrink-0 ${
+              gpsEnabled
+                ? "bg-green-600 hover:bg-green-700 text-white"
+                : "bg-muted hover:bg-muted/80 text-foreground border border-border"
+            }`}
+          >
+            {gpsEnabled ? "Online • Pause GPS" : "Go Online (Share GPS)"}
+          </button>
         </div>
 
         {/* Rejected KYC Warning */}
