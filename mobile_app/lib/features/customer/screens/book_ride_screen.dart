@@ -1,0 +1,266 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/config/api_config.dart';
+import '../../../core/config/app_theme.dart';
+import '../../../core/network/session_manager.dart';
+import '../data/customer_repository.dart';
+
+class BookRideScreen extends ConsumerStatefulWidget {
+  final VoidCallback? onBooked;
+  const BookRideScreen({super.key, this.onBooked});
+
+  @override
+  ConsumerState<BookRideScreen> createState() => _BookRideScreenState();
+}
+
+class _BookRideScreenState extends ConsumerState<BookRideScreen> {
+  String _tripType = 'oneway';
+  String _vehicleType = 'sedan';
+  final _pickupCtrl = TextEditingController(text: 'Pondicherry');
+  final _dropCtrl = TextEditingController();
+  final _stopsCtrl = TextEditingController();
+  final _dateCtrl = TextEditingController(
+    text: DateTime.now().add(const Duration(days: 1)).toIso8601String().substring(0, 10),
+  );
+  final _timeCtrl = TextEditingController(text: '06:30 AM');
+  final _distanceCtrl = TextEditingController(text: '160');
+  final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+
+  Map<String, dynamic> _pricing = {};
+  bool _loadingRates = true;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = ref.read(sessionProvider).user;
+    if (user != null) {
+      _nameCtrl.text = (user['name'] ?? '').toString();
+      _phoneCtrl.text = (user['phone'] ?? '').toString();
+    }
+    _loadRates();
+  }
+
+  @override
+  void dispose() {
+    _pickupCtrl.dispose();
+    _dropCtrl.dispose();
+    _stopsCtrl.dispose();
+    _dateCtrl.dispose();
+    _timeCtrl.dispose();
+    _distanceCtrl.dispose();
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadRates() async {
+    setState(() => _loadingRates = true);
+    try {
+      final matrix = await ref.read(customerRepositoryProvider).fetchPricingMatrix();
+      if (mounted) {
+        setState(() {
+          _pricing = matrix;
+          if (!matrix.containsKey(_vehicleType) && matrix.isNotEmpty) {
+            _vehicleType = matrix.keys.first;
+          }
+        });
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loadingRates = false);
+  }
+
+  int _calculateEstimate() {
+    final v = _pricing[_vehicleType];
+    if (v is! Map) return 0;
+    final kmInput = double.tryParse(_distanceCtrl.text) ?? 0;
+    final minKm = _tripType == 'round'
+        ? (v['min_roundtrip_km'] as num? ?? 250).toDouble()
+        : (v['min_oneway_km'] as num? ?? 130).toDouble();
+    final effectiveKm = kmInput < minKm ? minKm : kmInput;
+    final rate = _tripType == 'round'
+        ? (v['roundtrip_rate'] as num? ?? 12).toDouble()
+        : (v['oneway_rate'] as num? ?? 14).toDouble();
+    final allowance = effectiveKm >= 400
+        ? (v['over_400km_allowance'] as num? ?? 600).toDouble()
+        : (v['driver_allowance'] as num? ?? 400).toDouble();
+    return roundInr((effectiveKm * rate) + allowance);
+  }
+
+  Future<void> _submit() async {
+    if (_pickupCtrl.text.trim().isEmpty ||
+        _dropCtrl.text.trim().isEmpty ||
+        _nameCtrl.text.trim().isEmpty ||
+        _phoneCtrl.text.trim().length < 10) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter Pickup, Drop, Name and 10-digit Mobile Number'),
+          backgroundColor: AppTheme.danger,
+        ),
+      );
+      return;
+    }
+    setState(() => _submitting = true);
+    final est = _calculateEstimate();
+    try {
+      final res = await ref.read(customerRepositoryProvider).createEnquiry({
+        'tripType': _tripType,
+        'pickup': _pickupCtrl.text.trim(),
+        'drop': _dropCtrl.text.trim(),
+        'optionalStops': _stopsCtrl.text.trim(),
+        'travelDate': _dateCtrl.text.trim(),
+        'preferredTime': _timeCtrl.text.trim(),
+        'vehicleType': _vehicleType,
+        'fullName': _nameCtrl.text.trim(),
+        'phone': _phoneCtrl.text.trim(),
+        'distance': double.tryParse(_distanceCtrl.text) ?? 150,
+        'estimatedFare': est,
+      });
+      if (!mounted) return;
+      if (res['success'] == true) {
+        final code = res['bookingId']?.toString() ?? 'PTB';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Booking $code received!'),
+            backgroundColor: AppTheme.success,
+          ),
+        );
+        await launchWhatsAppMessage(
+          ApiConfig.whatsappSupportNumber,
+          'New Booking $code: ${_pickupCtrl.text} -> ${_dropCtrl.text} (${_vehicleType.toUpperCase()}) on ${_dateCtrl.text} ${_timeCtrl.text}. Est Fare: ${formatInr(est)}',
+        );
+        widget.onBooked?.call();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res['error']?.toString() ?? 'Failed to submit booking'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final est = _calculateEstimate();
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'oneway', label: Text('One-Way Drop')),
+              ButtonSegment(value: 'round', label: Text('Round Trip')),
+            ],
+            selected: {_tripType},
+            onSelectionChanged: (s) => setState(() => _tripType = s.first),
+          ),
+          const SizedBox(height: 12),
+          TextField(controller: _pickupCtrl, decoration: const InputDecoration(labelText: 'Pickup City / Address *')),
+          const SizedBox(height: 10),
+          TextField(controller: _dropCtrl, decoration: const InputDecoration(labelText: 'Drop City / Airport *')),
+          const SizedBox(height: 10),
+          TextField(controller: _stopsCtrl, decoration: const InputDecoration(labelText: 'Optional Stops / Sightseeing')),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: TextField(controller: _dateCtrl, decoration: const InputDecoration(labelText: 'Travel Date (YYYY-MM-DD)'))),
+              const SizedBox(width: 8),
+              Expanded(child: TextField(controller: _timeCtrl, decoration: const InputDecoration(labelText: 'Pickup Time'))),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _distanceCtrl,
+            keyboardType: TextInputType.number,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(labelText: 'Approx Distance (km)'),
+          ),
+          const SizedBox(height: 14),
+          const Text('Select Cab Category', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+          const SizedBox(height: 8),
+          if (_loadingRates)
+            const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()))
+          else
+            ..._pricing.entries.map((e) {
+              final v = Map<String, dynamic>.from(e.value as Map);
+              final selected = e.key == _vehicleType;
+              final rate = _tripType == 'round' ? v['roundtrip_rate'] : v['oneway_rate'];
+              return Card(
+                color: selected ? const Color(0xFFEFF6FF) : Colors.white,
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  leading: Icon(
+                    Icons.local_taxi,
+                    color: selected ? AppTheme.primary : const Color(0xFF64748B),
+                  ),
+                  title: Text(
+                    (v['name'] ?? e.key).toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                  subtitle: Text(
+                    '₹$rate/km • Driver Bata ₹${roundInr(v['driver_allowance'])}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  trailing: selected
+                      ? const Icon(Icons.check_circle, color: AppTheme.primary)
+                      : null,
+                  onTap: () => setState(() => _vehicleType = e.key),
+                ),
+              );
+            }),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Your Name *'))),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Mobile Number *'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Card(
+            color: const Color(0xFFF0FDF4),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Estimated Trip Fare:', style: TextStyle(fontWeight: FontWeight.w800)),
+                  Text(
+                    formatInr(est),
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: AppTheme.success),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: _submitting ? null : _submit,
+            icon: const Icon(Icons.check_circle_outline),
+            label: Text(_submitting ? 'Confirming...' : 'Confirm Booking & Send WhatsApp'),
+            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+          ),
+        ],
+      ),
+    );
+  }
+}

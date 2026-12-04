@@ -57,6 +57,12 @@ class Driver(models.Model):
 
     rating = models.DecimalField(max_digits=3, decimal_places=1, default=4.9)
     total_trips = models.IntegerField(default=0)
+    last_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    last_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    last_heading = models.FloatField(default=0.0)
+    last_speed_kmh = models.FloatField(default=0.0)
+    last_location_at = models.DateTimeField(null=True, blank=True)
+    is_online = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     last_login_at = models.DateTimeField(null=True, blank=True)

@@ -869,3 +869,103 @@ def customer_submit_feedback(request, pk):
         'success': True,
         'message': 'Thank you for your valuable feedback! It helps us keep our service top-notch.'
     })
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def driver_location_update(request):
+    """
+    Update driver's live GPS location when the driver opens or uses the Flutter mobile app.
+    """
+    driver = get_authenticated_driver(request)
+    if not driver:
+        return Response({'success': False, 'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    data = request.data or {}
+    update_fields = []
+
+    lat_raw = data.get('latitude')
+    lng_raw = data.get('longitude')
+    if lat_raw is not None and lng_raw is not None:
+        try:
+            lat = float(lat_raw)
+            lng = float(lng_raw)
+            if -90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0:
+                driver.last_latitude = round(lat, 6)
+                driver.last_longitude = round(lng, 6)
+                driver.last_location_at = timezone.now()
+                update_fields.extend(['last_latitude', 'last_longitude', 'last_location_at'])
+        except (TypeError, ValueError):
+            return Response({'success': False, 'error': 'Invalid coordinates.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if 'heading' in data and data.get('heading') is not None:
+        try:
+            driver.last_heading = float(data.get('heading'))
+            update_fields.append('last_heading')
+        except (TypeError, ValueError):
+            pass
+
+    if 'speedKmh' in data and data.get('speedKmh') is not None:
+        try:
+            driver.last_speed_kmh = max(0.0, float(data.get('speedKmh')))
+            update_fields.append('last_speed_kmh')
+        except (TypeError, ValueError):
+            pass
+
+    if 'isOnline' in data:
+        driver.is_online = bool(data.get('isOnline'))
+        update_fields.append('is_online')
+    elif lat_raw is not None and lng_raw is not None:
+        driver.is_online = True
+        update_fields.append('is_online')
+
+    if update_fields:
+        driver.save(update_fields=list(dict.fromkeys(update_fields)))
+
+    return Response({
+        'success': True,
+        'isOnline': driver.is_online,
+        'latitude': float(driver.last_latitude) if driver.last_latitude is not None else None,
+        'longitude': float(driver.last_longitude) if driver.last_longitude is not None else None,
+        'lastLocationAt': driver.last_location_at.isoformat() if driver.last_location_at else None,
+    })
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def customer_track_driver(request, pk):
+    """
+    Allow passenger to view assigned driver's live cab coordinates while trip is assigned or in progress.
+    """
+    customer = get_authenticated_customer(request)
+    if not customer:
+        return Response({'success': False, 'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    phone_suffix = clean_phone(customer.phone)
+    try:
+        booking = Booking.objects.select_related('lead', 'driver').get(pk=pk)
+    except Booking.DoesNotExist:
+        return Response({'success': False, 'error': 'Booking not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if not booking.lead.customer_phone.endswith(phone_suffix):
+        return Response({'success': False, 'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
+
+    if booking.status not in ('driver_assigned', 'in_progress') or not booking.driver:
+        return Response({'success': True, 'canTrack': False, 'status': booking.status})
+
+    drv = booking.driver
+    has_coords = drv.last_latitude is not None and drv.last_longitude is not None
+    return Response({
+        'success': True,
+        'canTrack': has_coords,
+        'status': booking.status,
+        'driverName': booking.driver_name or drv.name,
+        'driverPhone': booking.driver_phone or drv.phone,
+        'vehicleNumber': booking.vehicle_number or drv.vehicle_number,
+        'latitude': float(drv.last_latitude) if has_coords else None,
+        'longitude': float(drv.last_longitude) if has_coords else None,
+        'heading': float(drv.last_heading or 0.0),
+        'speedKmh': round(float(drv.last_speed_kmh or 0.0), 1),
+        'isOnline': bool(drv.is_online),
+        'lastLocationAt': drv.last_location_at.isoformat() if drv.last_location_at else None,
+    })

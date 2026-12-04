@@ -1421,5 +1421,79 @@ def admin_settings_manage(request):
     })
 
 
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def admin_drivers_locations(request):
+    """
+    Live GPS locations for all registered drivers (plus active trip info) for Admin Live Fleet Map.
+    """
+    online_only = str(request.GET.get('onlineOnly') or '').lower() in ('1', 'true', 'yes')
+    now = timezone.now()
+    active_bookings = Booking.objects.select_related('lead').filter(
+        status__in=['driver_assigned', 'in_progress']
+    )
+    active_by_driver_id = {}
+    active_by_phone = {}
+    for b in active_bookings:
+        info = {
+            'bookingId': b.booking_id,
+            'status': b.status,
+            'pickup': b.lead.pickup,
+            'drop': b.lead.drop,
+            'customerName': b.lead.customer_name,
+        }
+        if b.driver_id:
+            active_by_driver_id[b.driver_id] = info
+        if b.driver_phone:
+            clean_p = ''.join(c for c in b.driver_phone if c.isdigit())[-10:]
+            if clean_p:
+                active_by_phone[clean_p] = info
+
+    rows = []
+    for d in Driver.objects.all().order_by('-last_location_at', 'name'):
+        has_coords = d.last_latitude is not None and d.last_longitude is not None
+        seconds_ago = int((now - d.last_location_at).total_seconds()) if d.last_location_at else None
+        is_recent_online = bool(d.is_online and seconds_ago is not None and seconds_ago <= 120)
+        if online_only and not is_recent_online:
+            continue
+
+        clean_drv_phone = ''.join(c for c in (d.phone or '') if c.isdigit())[-10:]
+        active_trip = active_by_driver_id.get(d.id) or active_by_phone.get(clean_drv_phone)
+
+        if is_recent_online and active_trip:
+            live_state = 'on_trip'
+        elif is_recent_online:
+            live_state = 'online'
+        elif has_coords and seconds_ago is not None and seconds_ago <= 600:
+            live_state = 'idle'
+        else:
+            live_state = 'offline'
+
+        rows.append({
+            'id': d.id,
+            'name': d.name,
+            'phone': d.phone,
+            'status': d.status,
+            'vehicleModel': d.vehicle_model,
+            'vehicleNumber': d.vehicle_number,
+            'latitude': float(d.last_latitude) if has_coords else None,
+            'longitude': float(d.last_longitude) if has_coords else None,
+            'heading': float(d.last_heading or 0.0),
+            'speedKmh': round(float(d.last_speed_kmh or 0.0), 1),
+            'isOnline': bool(d.is_online),
+            'liveState': live_state,
+            'secondsAgo': seconds_ago,
+            'lastLocationAt': d.last_location_at.isoformat() if d.last_location_at else None,
+            'activeTrip': active_trip,
+        })
+
+    return Response({
+        'success': True,
+        'serverTime': now.isoformat(),
+        'drivers': rows,
+    })
+
+
 
 

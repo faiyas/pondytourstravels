@@ -17,6 +17,7 @@ from config.admin_api import (
     admin_drivers_manage,
     admin_driver_detail,
     admin_driver_ai_verify,
+    admin_drivers_locations,
     admin_vehicles_manage,
     admin_vehicle_detail,
     admin_reports_data,
@@ -33,12 +34,14 @@ from bookings.driver_auth_api import (
     driver_documents_submit,
     driver_duties_list,
     driver_duty_update_status,
+    driver_location_update,
     customer_register,
     customer_login,
     customer_reset_password,
     customer_bookings_list,
     customer_cancel_booking,
     customer_submit_feedback,
+    customer_track_driver,
 )
 
 admin.site.site_header = "Pondy Tours & Travels Admin"
@@ -66,6 +69,7 @@ urlpatterns = [
     path('api/admin/bookings/<int:pk>/', admin_booking_update, name='admin_booking_update'),
     path('api/admin/pricing/', admin_pricing_manage, name='admin_pricing_manage'),
     path('api/admin/drivers/', admin_drivers_manage, name='admin_drivers_manage'),
+    path('api/admin/drivers/locations/', admin_drivers_locations, name='admin_drivers_locations'),
     path('api/admin/drivers/<int:pk>/', admin_driver_detail, name='admin_driver_detail'),
     path('api/admin/drivers/<int:pk>/ai-verify/', admin_driver_ai_verify, name='admin_driver_ai_verify'),
     path('api/admin/vehicles/', admin_vehicles_manage, name='admin_vehicles_manage'),
@@ -83,6 +87,7 @@ urlpatterns = [
     path('api/driver/documents/submit/', driver_documents_submit, name='driver_documents_submit'),
     path('api/driver/duties/', driver_duties_list, name='driver_duties_list'),
     path('api/driver/duties/<int:pk>/status/', driver_duty_update_status, name='driver_duty_update_status'),
+    path('api/driver/location/', driver_location_update, name='driver_location_update'),
 
     # Customer Authentication & Portal (Mobile + Password - No Email)
     path('api/customer/register/', customer_register, name='customer_register'),
@@ -91,5 +96,6 @@ urlpatterns = [
     path('api/customer/bookings/', customer_bookings_list, name='customer_bookings_list'),
     path('api/customer/bookings/<int:pk>/cancel/', customer_cancel_booking, name='customer_cancel_booking'),
     path('api/customer/bookings/<int:pk>/feedback/', customer_submit_feedback, name='customer_submit_feedback'),
+    path('api/customer/bookings/<int:pk>/track/', customer_track_driver, name='customer_track_driver'),
 ]
 

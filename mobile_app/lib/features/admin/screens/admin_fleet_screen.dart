@@ -1,0 +1,384 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/config/app_theme.dart';
+import '../../../core/widgets/status_badge.dart';
+import '../data/admin_repository.dart';
+
+class AdminFleetScreen extends ConsumerStatefulWidget {
+  const AdminFleetScreen({super.key});
+
+  @override
+  ConsumerState<AdminFleetScreen> createState() => _AdminFleetScreenState();
+}
+
+class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
+  int _subTab = 0; // 0 = Drivers KYC, 1 = Vehicles & Expiry, 2 = Pricing Matrix
+  bool _loading = true;
+  bool _savingPricing = false;
+  List<Map<String, dynamic>> _drivers = [];
+  List<Map<String, dynamic>> _vehicles = [];
+  Map<String, dynamic> _expirySummary = {};
+  List<Map<String, dynamic>> _pricing = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAll();
+  }
+
+  Future<void> _loadAll() async {
+    setState(() => _loading = true);
+    try {
+      final repo = ref.read(adminRepositoryProvider);
+      final drv = await repo.fetchDrivers();
+      final vehData = await repo.fetchVehiclesData();
+      final pricing = await repo.fetchPricing();
+      if (mounted) {
+        setState(() {
+          _drivers = drv;
+          final rawV = vehData['vehicles'];
+          _vehicles = rawV is List
+              ? rawV.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+              : [];
+          _expirySummary = Map<String, dynamic>.from(vehData['expirySummary'] ?? {});
+          _pricing = pricing;
+        });
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  void _openDriverKycSheet(Map<String, dynamic> d) {
+    final notesCtrl = TextEditingController(text: (d['adminReviewNotes'] ?? '').toString());
+    final kycFiles = Map<String, dynamic>.from(d['kycFiles'] ?? {});
+    bool runningAi = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '${d['name']} • ${d['vehicleNumber'] ?? 'No Cab'}',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                ),
+                Text(
+                  'DL: ${d['licenseNumber'] ?? '-'} • AI: ${(d['aiVerificationStatus'] ?? 'not_run').toString().toUpperCase()}',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: kycFiles.entries.where((e) => e.value != null).map((e) {
+                    final raw = e.value.toString();
+                    final commaIdx = raw.indexOf(',');
+                    if (commaIdx == -1) return const SizedBox.shrink();
+                    try {
+                      final bytes = base64Decode(raw.substring(commaIdx + 1));
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.memory(bytes, width: 92, height: 70, fit: BoxFit.cover),
+                          ),
+                          Text(e.key, style: const TextStyle(fontSize: 9)),
+                        ],
+                      );
+                    } catch (_) {
+                      return const SizedBox.shrink();
+                    }
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: runningAi
+                      ? null
+                      : () async {
+                          setModalState(() => runningAi = true);
+                          await ref.read(adminRepositoryProvider).runDriverAiVerify(d['id'] as int);
+                          setModalState(() => runningAi = false);
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                            _loadAll();
+                          }
+                        },
+                  icon: const Icon(Icons.auto_awesome, size: 16),
+                  label: Text(runningAi ? 'Running NVIDIA AI...' : 'Run NVIDIA AI Verify'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: notesCtrl,
+                  decoration: const InputDecoration(labelText: 'Admin Review Notes'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(foregroundColor: AppTheme.danger),
+                        onPressed: () async {
+                          await ref.read(adminRepositoryProvider).updateDriver(d['id'] as int, {
+                            'documentsApproved': false,
+                            'status': 'rejected',
+                            'adminReviewNotes': notesCtrl.text.trim(),
+                          });
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                            _loadAll();
+                          }
+                        },
+                        child: const Text('Reject'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: AppTheme.success),
+                        onPressed: () async {
+                          await ref.read(adminRepositoryProvider).updateDriver(d['id'] as int, {
+                            'documentsApproved': true,
+                            'status': 'active',
+                            'adminReviewNotes': notesCtrl.text.trim(),
+                          });
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                            _loadAll();
+                          }
+                        },
+                        child: const Text('Approve'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openEditVehicleDialog(Map<String, dynamic> v) async {
+    final insCtrl = TextEditingController(text: (v['insuranceExpiry'] ?? '').toString());
+    final fcCtrl = TextEditingController(text: (v['fitnessExpiry'] ?? '').toString());
+    final rcCtrl = TextEditingController(text: (v['rcExpiry'] ?? '').toString());
+    final permitCtrl = TextEditingController(text: (v['permitExpiry'] ?? '').toString());
+    final pucCtrl = TextEditingController(text: (v['pucExpiry'] ?? '').toString());
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${v['registrationNumber']} Expiry Dates'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: insCtrl, decoration: const InputDecoration(labelText: 'Insurance Expiry (YYYY-MM-DD)')),
+              const SizedBox(height: 8),
+              TextField(controller: fcCtrl, decoration: const InputDecoration(labelText: 'Fitness (FC) Expiry (YYYY-MM-DD)')),
+              const SizedBox(height: 8),
+              TextField(controller: rcCtrl, decoration: const InputDecoration(labelText: 'RC Expiry (YYYY-MM-DD)')),
+              const SizedBox(height: 8),
+              TextField(controller: permitCtrl, decoration: const InputDecoration(labelText: 'Permit Expiry (YYYY-MM-DD)')),
+              const SizedBox(height: 8),
+              TextField(controller: pucCtrl, decoration: const InputDecoration(labelText: 'PUC Expiry (YYYY-MM-DD)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+
+    if (ok == true) {
+      await ref.read(adminRepositoryProvider).updateVehicle(v['id'] as int, {
+        'insuranceExpiry': insCtrl.text.trim(),
+        'fitnessExpiry': fcCtrl.text.trim(),
+        'rcExpiry': rcCtrl.text.trim(),
+        'permitExpiry': permitCtrl.text.trim(),
+        'pucExpiry': pucCtrl.text.trim(),
+      });
+      _loadAll();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final expiredCount = _expirySummary['expiredCount'] ?? 0;
+    final soonCount = _expirySummary['expiringSoonCount'] ?? 0;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text('Drivers')),
+              ButtonSegment(value: 1, label: Text('Vehicles')),
+              ButtonSegment(value: 2, label: Text('Pricing (₹)')),
+            ],
+            selected: {_subTab},
+            onSelectionChanged: (s) => setState(() => _subTab = s.first),
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadAll,
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _subTab == 0
+                    ? ListView.builder(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: _drivers.length,
+                        itemBuilder: (ctx, i) {
+                          final d = _drivers[i];
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            child: ListTile(
+                              title: Text(
+                                '${d['name']} (${d['vehicleNumber'] ?? 'No Cab'})',
+                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
+                              ),
+                              subtitle: Text(
+                                '${d['phone']} • Trips: ${d['totalTrips'] ?? 0} • AI: ${d['aiVerificationStatus'] ?? 'not_run'}',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              trailing: StatusBadge(label: (d['status'] ?? 'pending').toString()),
+                              onTap: () => _openDriverKycSheet(d),
+                            ),
+                          );
+                        },
+                      )
+                    : _subTab == 1
+                        ? ListView(
+                            padding: const EdgeInsets.all(12),
+                            children: [
+                              if ((expiredCount as num) > 0 || (soonCount as num) > 0)
+                                Card(
+                                  color: const Color(0xFFFEF2F2),
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Text(
+                                      'Compliance Alert: $expiredCount expired, $soonCount expiring within 30 days.',
+                                      style: const TextStyle(
+                                        color: AppTheme.danger,
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ..._vehicles.map((v) => Card(
+                                    margin: const EdgeInsets.only(bottom: 10),
+                                    child: ListTile(
+                                      title: Text(
+                                        '${v['modelName']} (${v['registrationNumber']})',
+                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
+                                      ),
+                                      subtitle: Text(
+                                        '${v['complianceSummary'] ?? ''}\nIns: ${v['insuranceExpiry'] ?? '-'} • FC: ${v['fitnessExpiry'] ?? '-'} • RC: ${v['rcExpiry'] ?? '-'}',
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                      isThreeLine: true,
+                                      trailing: StatusBadge(
+                                        label: (v['complianceStatus'] ?? 'unknown').toString(),
+                                      ),
+                                      onTap: () => _openEditVehicleDialog(v),
+                                    ),
+                                  )),
+                            ],
+                          )
+                        : ListView(
+                            padding: const EdgeInsets.all(12),
+                            children: [
+                              ..._pricing.asMap().entries.map((entry) {
+                                final idx = entry.key;
+                                final p = entry.value;
+                                return Card(
+                                  margin: const EdgeInsets.only(bottom: 12),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(14),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          (p['name'] ?? '').toString(),
+                                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Row(
+                                          children: [
+                                            _numField('One-Way ₹/km', p['onewayRate'], (v) => _pricing[idx]['onewayRate'] = v),
+                                            const SizedBox(width: 8),
+                                            _numField('Round ₹/km', p['roundtripRate'], (v) => _pricing[idx]['roundtripRate'] = v),
+                                            const SizedBox(width: 8),
+                                            _numField('Bata ₹', p['driverAllowance'], (v) => _pricing[idx]['driverAllowance'] = v),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          children: [
+                                            _numField('Default Toll', p['defaultToll'], (v) => _pricing[idx]['defaultToll'] = v),
+                                            const SizedBox(width: 8),
+                                            _numField('Permit ₹', p['defaultPermit'], (v) => _pricing[idx]['defaultPermit'] = v),
+                                            const SizedBox(width: 8),
+                                            _numField('Hill ₹', p['hillStationSurcharge'], (v) => _pricing[idx]['hillStationSurcharge'] = v),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }),
+                              FilledButton.icon(
+                                onPressed: _savingPricing
+                                    ? null
+                                    : () async {
+                                        setState(() => _savingPricing = true);
+                                        final messenger = ScaffoldMessenger.of(context);
+                                        final res = await ref.read(adminRepositoryProvider).savePricing(_pricing);
+                                        if (!mounted) return;
+                                        setState(() => _savingPricing = false);
+                                        if (res['success'] == true) {
+                                          messenger.showSnackBar(
+                                            const SnackBar(
+                                              content: Text('Pricing updated live!'),
+                                              backgroundColor: AppTheme.success,
+                                            ),
+                                          );
+                                        }
+                                      },
+                                icon: const Icon(Icons.save),
+                                label: Text(_savingPricing ? 'Saving...' : 'Save Live Pricing Matrix'),
+                              ),
+                            ],
+                          ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _numField(String label, dynamic initialVal, void Function(double) onChanged) {
+    return Expanded(
+      child: TextFormField(
+        initialValue: (initialVal ?? 0).toString(),
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(labelText: label, isDense: true),
+        onChanged: (txt) => onChanged(double.tryParse(txt) ?? 0),
+      ),
+    );
+  }
+}

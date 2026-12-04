@@ -1,0 +1,57 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/config/api_config.dart';
+import '../../../core/network/api_client_provider.dart';
+
+class CustomerRepository {
+  final Ref _ref;
+  CustomerRepository(this._ref);
+
+  Dio get _dio => _ref.read(apiClientProvider).dio;
+
+  Future<Map<String, dynamic>> fetchPricingMatrix() async {
+    final res = await _dio.get(ApiConfig.pricingMatrix);
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> createEnquiry(Map<String, dynamic> payload) async {
+    final res = await _dio.post(ApiConfig.createLead, data: payload);
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<List<Map<String, dynamic>>> fetchMyBookings() async {
+    final res = await _dio.get(ApiConfig.customerBookings);
+    final raw = res.data is Map ? res.data['trips'] : null;
+    if (raw is! List) return [];
+    return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> cancelBooking(int id, String reason) async {
+    final res = await _dio.post(
+      ApiConfig.customerCancelBooking(id),
+      data: {'reason': reason.trim()},
+    );
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> submitFeedback(
+    int id,
+    int rating,
+    String feedback,
+  ) async {
+    final res = await _dio.post(
+      ApiConfig.customerSubmitFeedback(id),
+      data: {'rating': rating, 'feedback': feedback.trim()},
+    );
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> trackDriver(int id) async {
+    final res = await _dio.get(ApiConfig.customerTrackDriver(id));
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+}
+
+final customerRepositoryProvider = Provider<CustomerRepository>((ref) {
+  return CustomerRepository(ref);
+});
