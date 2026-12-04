@@ -106,6 +106,9 @@ class Vehicle(models.Model):
     assigned_driver = models.ForeignKey(Driver, on_delete=models.SET_NULL, null=True, blank=True, related_name='vehicles')
     insurance_expiry = models.DateField(null=True, blank=True)
     fitness_expiry = models.DateField(null=True, blank=True)
+    rc_expiry = models.DateField(null=True, blank=True)
+    permit_expiry = models.DateField(null=True, blank=True)
+    puc_expiry = models.DateField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -146,6 +149,7 @@ class Booking(models.Model):
     other_charges_note = models.TextField(blank=True, null=True)
     advance_paid = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     balance_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    partner_commission = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
 
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)

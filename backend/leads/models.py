@@ -2,6 +2,15 @@ from django.db import models
 
 class Lead(models.Model):
     TRIP_TYPE_CHOICES = [('oneway', 'One-Way'), ('round', 'Round Trip')]
+    SOURCE_CHOICES = [
+        ('website', 'Website'),
+        ('makemytrip', 'MakeMyTrip'),
+        ('goibibo', 'Goibibo'),
+        ('savaari', 'Savaari'),
+        ('cabbazar', 'CabBazar'),
+        ('b2b_agent', 'B2B Agent'),
+        ('phone_whatsapp', 'Phone / WhatsApp'),
+    ]
     STATUS_CHOICES = [
         ('enquiry', 'New Enquiry (Form Submitted)'),
         ('whatsapp_clicked', 'WhatsApp Clicked'),
@@ -32,6 +41,8 @@ class Lead(models.Model):
     distance_km = models.DecimalField(max_digits=8, decimal_places=2, default=0.00)
     estimated_fare = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
 
+    source = models.CharField(max_length=30, choices=SOURCE_CHOICES, default='website')
+    external_booking_ref = models.CharField(max_length=80, blank=True, null=True)
     status = models.CharField(max_length=25, choices=STATUS_CHOICES, default='enquiry')
     whatsapp_clicked = models.BooleanField(default=False)
     whatsapp_clicked_at = models.DateTimeField(blank=True, null=True)

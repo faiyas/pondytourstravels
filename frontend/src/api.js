@@ -192,11 +192,12 @@ export async function fetchAdminStats() {
   }
 }
 
-export async function fetchAdminLeads(status = "all", search = "") {
+export async function fetchAdminLeads(status = "all", search = "", source = "all") {
   try {
     const url = new URL(`${API_BASE}/api/admin/leads/`, window.location.origin);
     if (status) url.searchParams.set("status", status);
     if (search) url.searchParams.set("search", search);
+    if (source && source !== "all") url.searchParams.set("source", source);
 
     const res = await fetch(url.toString(), {
       headers: getAuthHeaders(),
@@ -235,10 +236,11 @@ export async function convertLeadToBooking(leadId) {
   }
 }
 
-export async function fetchAdminBookings(status = "all") {
+export async function fetchAdminBookings(status = "all", source = "all") {
   try {
     const url = new URL(`${API_BASE}/api/admin/bookings/`, window.location.origin);
     if (status) url.searchParams.set("status", status);
+    if (source && source !== "all") url.searchParams.set("source", source);
 
     const res = await fetch(url.toString(), {
       headers: getAuthHeaders(),
@@ -402,6 +404,45 @@ export async function fetchAdminVehicles() {
   }
 }
 
+export async function fetchAdminFleetData() {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/vehicles/`, {
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) throw new Error("Failed to fetch fleet vehicles");
+    return await res.json();
+  } catch (err) {
+    console.error("fetchAdminFleetData error:", err);
+    return { vehicles: [], expirySummary: { expiredCount: 0, expiringSoonCount: 0, compliantCount: 0, totalCount: 0 } };
+  }
+}
+
+export async function parsePartnerRideText(text) {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/bookings/parse-text/`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ text }),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function importPartnerBookings(payload) {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/bookings/import/`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
 export async function createAdminVehicle(payload) {
   try {
     const res = await fetch(`${API_BASE}/api/admin/vehicles/`, {
@@ -444,9 +485,14 @@ export async function deleteAdminVehicle(vehicleId) {
 // REPORTS & ANALYTICS API
 // ============================================================================
 
-export async function fetchAdminReports() {
+export async function fetchAdminReports(params = {}) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/reports/`, {
+    const url = new URL(`${API_BASE}/api/admin/reports/`, window.location.origin);
+    if (params.startDate) url.searchParams.set("startDate", params.startDate);
+    if (params.endDate) url.searchParams.set("endDate", params.endDate);
+    if (params.source && params.source !== "all") url.searchParams.set("source", params.source);
+
+    const res = await fetch(url.toString(), {
       headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error("Failed to fetch reports");
@@ -455,6 +501,40 @@ export async function fetchAdminReports() {
   } catch (err) {
     console.error("fetchAdminReports error:", err);
     return null;
+  }
+}
+
+export async function downloadAdminReportsCsv(reportType = "bookings", params = {}) {
+  try {
+    const url = new URL(`${API_BASE}/api/admin/reports/export/`, window.location.origin);
+    url.searchParams.set("type", reportType);
+    if (params.startDate) url.searchParams.set("startDate", params.startDate);
+    if (params.endDate) url.searchParams.set("endDate", params.endDate);
+    if (params.source && params.source !== "all") url.searchParams.set("source", params.source);
+
+    const token = getAdminToken();
+    const res = await fetch(url.toString(), {
+      headers: token ? { Authorization: `Token ${token}` } : {},
+    });
+    if (!res.ok) throw new Error("Failed to export CSV");
+
+    const blob = await res.blob();
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    const suffix = `${params.startDate || "all"}_to_${params.endDate || "all"}`;
+    link.download =
+      reportType === "drivers"
+        ? `pondy-driver-settlement-${suffix}.csv`
+        : `pondy-bookings-settlement-${suffix}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(downloadUrl);
+    return { success: true };
+  } catch (err) {
+    console.error("downloadAdminReportsCsv error:", err);
+    return { success: false, error: err.message };
   }
 }
 

@@ -21,10 +21,14 @@ import {
   fetchAdminSettings,
   updateAdminSettings,
   fetchAdminVehicles,
+  fetchAdminFleetData,
   createAdminVehicle,
   updateAdminVehicle,
   deleteAdminVehicle,
   fetchAdminReports,
+  downloadAdminReportsCsv,
+  parsePartnerRideText,
+  importPartnerBookings,
 } from "../../api";
 import { toast } from "sonner";
 import {
@@ -72,11 +76,137 @@ import {
   KeyRound,
   Eye,
   EyeOff,
+  Download,
+  Upload,
+  ClipboardPaste,
+  Wallet,
 } from "lucide-react";
 
 // Helpers for numeric rounding & WhatsApp formatting
 const roundVal = (val) => Math.round(Number(val) || 0);
 const formatInr = (val) => `₹${roundVal(val).toLocaleString("en-IN")}`;
+
+const SOURCE_OPTIONS = [
+  { value: "all", label: "All Sources" },
+  { value: "website", label: "Website" },
+  { value: "makemytrip", label: "MakeMyTrip" },
+  { value: "goibibo", label: "Goibibo" },
+  { value: "savaari", label: "Savaari" },
+  { value: "cabbazar", label: "CabBazar" },
+  { value: "b2b_agent", label: "B2B Agent" },
+  { value: "phone_whatsapp", label: "Phone / WA" },
+];
+
+const getSourceBadgeMeta = (src) => {
+  switch ((src || "website").toLowerCase()) {
+    case "makemytrip":
+      return { label: "MakeMyTrip", cls: "bg-red-500/10 text-red-600 border border-red-500/20" };
+    case "goibibo":
+      return { label: "Goibibo", cls: "bg-orange-500/10 text-orange-600 border border-orange-500/20" };
+    case "savaari":
+      return { label: "Savaari", cls: "bg-sky-500/10 text-sky-600 border border-sky-500/20" };
+    case "cabbazar":
+      return { label: "CabBazar", cls: "bg-teal-500/10 text-teal-600 border border-teal-500/20" };
+    case "b2b_agent":
+      return { label: "B2B Agent", cls: "bg-indigo-500/10 text-indigo-600 border border-indigo-500/20" };
+    case "phone_whatsapp":
+      return { label: "Phone / WA", cls: "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20" };
+    default:
+      return { label: "Website", cls: "bg-muted text-muted-foreground border border-border" };
+  }
+};
+
+const parseCsvTextToRides = (csvText) => {
+  const lines = String(csvText || "")
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+
+  const splitLine = (line) => {
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === "," && !inQuotes) {
+        out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+
+  const headers = splitLine(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  const findCol = (aliases) => {
+    for (const a of aliases) {
+      const idx = headers.findIndex((h) => h === a || h.includes(a));
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  };
+
+  const colMap = {
+    source: findCol(["source", "platform", "channel"]),
+    externalBookingRef: findCol(["ref", "bookingref", "externalref", "partnerref", "pnr"]),
+    customerName: findCol(["customername", "guestname", "customer", "guest", "name"]),
+    customerPhone: findCol(["customerphone", "phone", "mobile", "contact"]),
+    pickup: findCol(["pickup", "from", "origin"]),
+    drop: findCol(["drop", "to", "destination"]),
+    travelDate: findCol(["traveldate", "date", "pickupdate"]),
+    preferredTime: findCol(["preferredtime", "time", "pickuptime"]),
+    tripType: findCol(["triptype", "type"]),
+    vehicleType: findCol(["vehicletype", "vehicle", "cabcategory", "category"]),
+    baseFare: findCol(["basefare", "fare", "amount"]),
+    driverAllowance: findCol(["driverallowance", "allowance", "bata"]),
+    tollCharges: findCol(["tollcharges", "toll"]),
+    otherCharges: findCol(["othercharges", "other"]),
+    partnerCommission: findCol(["partnercommission", "commission"]),
+    advancePaid: findCol(["advancepaid", "advance"]),
+  };
+
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cells = splitLine(lines[i]);
+    const getVal = (key, fallback = "") => {
+      const idx = colMap[key];
+      return idx !== -1 && cells[idx] !== undefined ? cells[idx] : fallback;
+    };
+    const pickup = getVal("pickup");
+    const drop = getVal("drop");
+    if (!pickup || !drop) continue;
+    rows.push({
+      source: (getVal("source", "b2b_agent") || "b2b_agent").toLowerCase().replace(/\s+/g, "_"),
+      externalBookingRef: getVal("externalBookingRef"),
+      customerName: getVal("customerName", "Partner Guest") || "Partner Guest",
+      customerPhone: getVal("customerPhone", "0000000000") || "0000000000",
+      pickup,
+      drop,
+      travelDate: getVal("travelDate") || new Date().toISOString().slice(0, 10),
+      preferredTime: getVal("preferredTime", "06:00 AM") || "06:00 AM",
+      tripType: getVal("tripType", "oneway") || "oneway",
+      vehicleType: (getVal("vehicleType", "sedan") || "sedan").toLowerCase(),
+      baseFare: roundVal(getVal("baseFare", 0)),
+      driverAllowance: roundVal(getVal("driverAllowance", 0)),
+      tollCharges: roundVal(getVal("tollCharges", 0)),
+      otherCharges: roundVal(getVal("otherCharges", 0)),
+      partnerCommission: roundVal(getVal("partnerCommission", 0)),
+      advancePaid: roundVal(getVal("advancePaid", 0)),
+    });
+  }
+  return rows;
+};
 
 const cleanPhoneForWhatsApp = (phone) => {
   if (!phone) return "";
@@ -115,6 +245,7 @@ export default function AdminDashboard() {
   // 2. Leads State
   const [leads, setLeads] = useState([]);
   const [leadStatusFilter, setLeadStatusFilter] = useState("all");
+  const [leadSourceFilter, setLeadSourceFilter] = useState("all");
   const [leadSearch, setLeadSearch] = useState("");
   const [loadingLeads, setLoadingLeads] = useState(false);
 
@@ -122,12 +253,43 @@ export default function AdminDashboard() {
   const [bookings, setBookings] = useState([]);
   const [bookingStatusFilter, setBookingStatusFilter] = useState("all");
   const [bookingTripTypeFilter, setBookingTripTypeFilter] = useState("all"); // 'all' | 'oneway' | 'round'
+  const [bookingSourceFilter, setBookingSourceFilter] = useState("all");
   const [bookingSearch, setBookingSearch] = useState("");
   const [loadingBookings, setLoadingBookings] = useState(false);
 
   // Edit / Driver Assignment Modal
   const [editingBooking, setEditingBooking] = useState(null);
   const [savingBooking, setSavingBooking] = useState(false);
+
+  // 3B. Partner & Aggregator Ride Import State
+  const [partnerModalOpen, setPartnerModalOpen] = useState(false);
+  const [partnerImportMode, setPartnerImportMode] = useState("paste"); // 'paste' | 'manual' | 'csv'
+  const [partnerRawText, setPartnerRawText] = useState("");
+  const [parsingPartnerText, setParsingPartnerText] = useState(false);
+  const [importingPartner, setImportingPartner] = useState(false);
+  const [partnerCsvRows, setPartnerCsvRows] = useState([]);
+  const [partnerForm, setPartnerForm] = useState({
+    source: "makemytrip",
+    externalBookingRef: "",
+    customerName: "",
+    customerPhone: "",
+    pickup: "",
+    drop: "",
+    travelDate: new Date().toISOString().slice(0, 10),
+    preferredTime: "06:00 AM",
+    tripType: "oneway",
+    vehicleType: "sedan",
+    baseFare: 0,
+    driverAllowance: 400,
+    tollCharges: 0,
+    otherCharges: 0,
+    partnerCommission: 0,
+    advancePaid: 0,
+    driverName: "",
+    driverPhone: "",
+    vehicleNumber: "",
+    adminNotes: "",
+  });
 
   // 4. Drivers State
   const [drivers, setDrivers] = useState([]);
@@ -152,9 +314,11 @@ export default function AdminDashboard() {
 
   // 5. Vehicles State
   const [vehicles, setVehicles] = useState([]);
+  const [fleetExpirySummary, setFleetExpirySummary] = useState({ expiredCount: 0, expiringSoonCount: 0, compliantCount: 0 });
   const [loadingVehicles, setLoadingVehicles] = useState(false);
   const [vehicleCategoryFilter, setVehicleCategoryFilter] = useState("all");
   const [vehicleModalOpen, setVehicleModalOpen] = useState(false);
+  const [editingVehicle, setEditingVehicle] = useState(null);
   const [savingVehicle, setSavingVehicle] = useState(false);
   const [newVehicle, setNewVehicle] = useState({
     category: "sedan",
@@ -163,6 +327,9 @@ export default function AdminDashboard() {
     assignedDriverId: "",
     insuranceExpiry: "",
     fitnessExpiry: "",
+    rcExpiry: "",
+    permitExpiry: "",
+    pucExpiry: "",
     status: "active",
   });
 
@@ -174,6 +341,11 @@ export default function AdminDashboard() {
   // 7. Reports State
   const [reportsData, setReportsData] = useState(null);
   const [loadingReports, setLoadingReports] = useState(false);
+  const [reportStartDate, setReportStartDate] = useState("");
+  const [reportEndDate, setReportEndDate] = useState("");
+  const [reportSourceFilter, setReportSourceFilter] = useState("all");
+  const [reportDatePreset, setReportDatePreset] = useState("all");
+  const [exportingCsv, setExportingCsv] = useState("");
 
   // 8. Admin AI & Settings State
   const [aiSettings, setAiSettings] = useState({
@@ -206,14 +378,14 @@ export default function AdminDashboard() {
 
   const loadLeads = useCallback(async () => {
     setLoadingLeads(true);
-    const data = await fetchAdminLeads(leadStatusFilter, leadSearch);
+    const data = await fetchAdminLeads(leadStatusFilter, leadSearch, leadSourceFilter);
     setLeads(data);
     setLoadingLeads(false);
-  }, [leadStatusFilter, leadSearch]);
+  }, [leadStatusFilter, leadSearch, leadSourceFilter]);
 
   const loadBookings = useCallback(async () => {
     setLoadingBookings(true);
-    const data = await fetchAdminBookings(bookingStatusFilter);
+    const data = await fetchAdminBookings(bookingStatusFilter, bookingSourceFilter);
     const sanitized = (data || []).map((b) => {
       const base = roundVal(b.baseFare ?? b.actualFare ?? b.estimatedFare ?? 0);
       const allowance = roundVal(b.driverAllowance ?? 0);
@@ -248,8 +420,9 @@ export default function AdminDashboard() {
 
   const loadVehicles = useCallback(async () => {
     setLoadingVehicles(true);
-    const data = await fetchAdminVehicles();
-    setVehicles(data);
+    const res = await fetchAdminFleetData();
+    setVehicles(res.vehicles || []);
+    setFleetExpirySummary(res.expirySummary || { expiredCount: 0, expiringSoonCount: 0, compliantCount: 0 });
     setLoadingVehicles(false);
   }, []);
 
@@ -260,12 +433,17 @@ export default function AdminDashboard() {
     setLoadingPricing(false);
   }, []);
 
-  const loadReports = useCallback(async () => {
+  const loadReports = useCallback(async (overrideParams = null) => {
     setLoadingReports(true);
-    const data = await fetchAdminReports();
+    const params = overrideParams || {
+      startDate: reportStartDate,
+      endDate: reportEndDate,
+      source: reportSourceFilter,
+    };
+    const data = await fetchAdminReports(params);
     if (data) setReportsData(data);
     setLoadingReports(false);
-  }, []);
+  }, [reportStartDate, reportEndDate, reportSourceFilter]);
 
   const loadSettings = useCallback(async () => {
     const res = await fetchAdminSettings();
@@ -721,29 +899,61 @@ Have a pleasant and safe journey with us!
   };
 
   // Vehicle Management Handlers
-  const handleCreateVehicle = async (e) => {
+  const openAddVehicleModal = () => {
+    setEditingVehicle(null);
+    setNewVehicle({
+      category: "sedan",
+      modelName: "",
+      registrationNumber: "",
+      assignedDriverId: "",
+      insuranceExpiry: "",
+      fitnessExpiry: "",
+      rcExpiry: "",
+      permitExpiry: "",
+      pucExpiry: "",
+      status: "active",
+    });
+    setVehicleModalOpen(true);
+  };
+
+  const openEditVehicleModal = (v) => {
+    setEditingVehicle(v);
+    setNewVehicle({
+      category: v.category || "sedan",
+      modelName: v.modelName || "",
+      registrationNumber: v.registrationNumber || "",
+      assignedDriverId: v.assignedDriverId || "",
+      insuranceExpiry: v.insuranceExpiry || "",
+      fitnessExpiry: v.fitnessExpiry || "",
+      rcExpiry: v.rcExpiry || "",
+      permitExpiry: v.permitExpiry || "",
+      pucExpiry: v.pucExpiry || "",
+      status: v.status || "active",
+    });
+    setVehicleModalOpen(true);
+  };
+
+  const handleCreateOrUpdateVehicle = async (e) => {
     e.preventDefault();
     if (!newVehicle.modelName || !newVehicle.registrationNumber) {
       toast.error("Model Name and Registration Number are required");
       return;
     }
     setSavingVehicle(true);
-    const res = await createAdminVehicle(newVehicle);
+    const res = editingVehicle
+      ? await updateAdminVehicle(editingVehicle.id, newVehicle)
+      : await createAdminVehicle(newVehicle);
     if (res.success) {
-      toast.success(`Vehicle ${newVehicle.registrationNumber} added to fleet`);
+      toast.success(
+        editingVehicle
+          ? `Vehicle ${newVehicle.registrationNumber} updated`
+          : `Vehicle ${newVehicle.registrationNumber} added to fleet`
+      );
       setVehicleModalOpen(false);
-      setNewVehicle({
-        category: "sedan",
-        modelName: "",
-        registrationNumber: "",
-        assignedDriverId: "",
-        insuranceExpiry: "",
-        fitnessExpiry: "",
-        status: "active",
-      });
+      setEditingVehicle(null);
       loadVehicles();
     } else {
-      toast.error(res.error || "Failed to add vehicle");
+      toast.error(res.error || "Failed to save vehicle");
     }
     setSavingVehicle(false);
   };
@@ -756,6 +966,130 @@ Have a pleasant and safe journey with us!
     } else {
       toast.error(res.error || "Failed to update vehicle status");
     }
+  };
+
+  // Partner & Aggregator Ride Import Handlers
+  const handleParsePartnerText = async () => {
+    if (!partnerRawText.trim()) {
+      toast.error("Paste the partner SMS or WhatsApp dispatch message first");
+      return;
+    }
+    setParsingPartnerText(true);
+    const res = await parsePartnerRideText(partnerRawText);
+    if (res.success && res.parsed) {
+      const p = res.parsed;
+      setPartnerForm((prev) => ({
+        ...prev,
+        source: p.source || prev.source,
+        externalBookingRef: p.externalBookingRef || prev.externalBookingRef,
+        customerName: p.customerName || prev.customerName,
+        customerPhone: p.customerPhone || prev.customerPhone,
+        pickup: p.pickup || prev.pickup,
+        drop: p.drop || prev.drop,
+        travelDate: p.travelDate || prev.travelDate,
+        preferredTime: p.preferredTime || prev.preferredTime,
+        tripType: p.tripType || prev.tripType,
+        vehicleType: p.vehicleType || prev.vehicleType,
+        baseFare: p.baseFare ?? prev.baseFare,
+        driverAllowance: p.driverAllowance ?? prev.driverAllowance,
+        tollCharges: p.tollCharges ?? prev.tollCharges,
+        adminNotes: partnerRawText.slice(0, 350),
+      }));
+      toast.success("Extracted ride details — verify fields and click Import & Dispatch");
+    } else {
+      toast.error(res.error || "Could not parse text");
+    }
+    setParsingPartnerText(false);
+  };
+
+  const handlePartnerCsvFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const parsed = parseCsvTextToRides(String(reader.result || ""));
+      setPartnerCsvRows(parsed);
+      if (parsed.length === 0) {
+        toast.error("No valid rows found. Make sure CSV has Pickup and Drop columns.");
+      } else {
+        toast.success(`Loaded ${parsed.length} rides from CSV`);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleSubmitPartnerImport = async (e) => {
+    e.preventDefault();
+    setImportingPartner(true);
+    let res;
+    if (partnerImportMode === "csv") {
+      if (partnerCsvRows.length === 0) {
+        toast.error("Upload a valid CSV file with Pickup and Drop columns first");
+        setImportingPartner(false);
+        return;
+      }
+      res = await importPartnerBookings({ rides: partnerCsvRows });
+    } else {
+      if (!partnerForm.pickup.trim() || !partnerForm.drop.trim()) {
+        toast.error("Pickup and Drop locations are required");
+        setImportingPartner(false);
+        return;
+      }
+      res = await importPartnerBookings(partnerForm);
+    }
+
+    if (res.success) {
+      toast.success(`Imported ${res.importedCount} ride(s) into Dispatch!`);
+      setPartnerModalOpen(false);
+      setPartnerRawText("");
+      setPartnerCsvRows([]);
+      loadBookings();
+      loadStats();
+    } else {
+      toast.error(res.error || "Failed to import partner ride");
+    }
+    setImportingPartner(false);
+  };
+
+  // Reports Filter & CSV Export Handlers
+  const handleApplyReportPreset = (preset) => {
+    setReportDatePreset(preset);
+    const now = new Date();
+    const fmt = (d) => d.toISOString().slice(0, 10);
+    let start = "";
+    let end = "";
+    if (preset === "today") {
+      start = fmt(now);
+      end = fmt(now);
+    } else if (preset === "week") {
+      const d = new Date(now);
+      const day = d.getDay();
+      const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+      d.setDate(diff);
+      start = fmt(d);
+      end = fmt(now);
+    } else if (preset === "month") {
+      start = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+      end = fmt(now);
+    }
+    setReportStartDate(start);
+    setReportEndDate(end);
+    loadReports({ startDate: start, endDate: end, source: reportSourceFilter });
+  };
+
+  const handleExportCsv = async (reportType) => {
+    setExportingCsv(reportType);
+    const res = await downloadAdminReportsCsv(reportType, {
+      startDate: reportStartDate,
+      endDate: reportEndDate,
+      source: reportSourceFilter,
+    });
+    if (res.success) {
+      toast.success(reportType === "drivers" ? "Driver Settlement CSV downloaded" : "Bookings CSV downloaded");
+    } else {
+      toast.error(res.error || "CSV export failed");
+    }
+    setExportingCsv("");
   };
 
   // Pricing Matrix Handlers
@@ -782,13 +1116,15 @@ Have a pleasant and safe journey with us!
   const filteredBookings = bookings.filter((b) => {
     if (bookingStatusFilter !== "all" && b.status !== bookingStatusFilter) return false;
     if (bookingTripTypeFilter !== "all" && b.tripType !== bookingTripTypeFilter) return false;
+    if (bookingSourceFilter !== "all" && (b.source || "website") !== bookingSourceFilter) return false;
     if (bookingSearch.trim() !== "") {
       const q = bookingSearch.toLowerCase();
       const matchName = b.customerName?.toLowerCase().includes(q);
       const matchId = b.bookingId?.toLowerCase().includes(q);
+      const matchRef = b.externalBookingRef?.toLowerCase().includes(q);
       const matchRoute = (b.pickup + " " + b.drop).toLowerCase().includes(q);
       const matchDriver = b.driverName?.toLowerCase().includes(q);
-      return matchName || matchId || matchRoute || matchDriver;
+      return matchName || matchId || matchRef || matchRoute || matchDriver;
     }
     return true;
   });
@@ -998,8 +1334,17 @@ Have a pleasant and safe journey with us!
                 </button>
               </div>
 
-              {/* Status Filter Chips */}
+              {/* Status & Source Filter Chips */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                <select
+                  value={leadSourceFilter}
+                  onChange={(e) => setLeadSourceFilter(e.target.value)}
+                  className="bg-muted border border-border rounded-lg px-2 py-1.5 text-[11px] font-bold text-foreground"
+                >
+                  {SOURCE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
                 <Filter className="w-3.5 h-3.5 text-muted-foreground shrink-0 hidden sm:inline" />
                 {["all", "enquiry", "whatsapp_clicked", "contacted", "converted", "lost"].map((st) => (
                   <button
@@ -1049,11 +1394,21 @@ Have a pleasant and safe journey with us!
                       leads.map((lead) => (
                         <tr key={lead.id} className="hover:bg-muted/40 transition-colors">
                           <td className="p-3">
-                            <p className="font-bold text-foreground text-sm">{lead.customerName}</p>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-bold text-foreground text-sm">{lead.customerName}</p>
+                              <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full ${getSourceBadgeMeta(lead.source).cls}`}>
+                                {getSourceBadgeMeta(lead.source).label}
+                              </span>
+                            </div>
                             <a href={`tel:${lead.customerPhone}`} className="text-muted-foreground hover:text-primary font-semibold flex items-center gap-1 mt-0.5">
                               <Phone className="w-3 h-3 text-primary" />
                               <span>{lead.customerPhone}</span>
                             </a>
+                            {lead.externalBookingRef && (
+                              <span className="inline-block text-[10px] font-mono font-bold text-muted-foreground mt-0.5">
+                                Ref: {lead.externalBookingRef}
+                              </span>
+                            )}
                           </td>
 
                           <td className="p-3">
@@ -1187,6 +1542,25 @@ Have a pleasant and safe journey with us!
                   )
                 )}
 
+                <select
+                  value={bookingSourceFilter}
+                  onChange={(e) => setBookingSourceFilter(e.target.value)}
+                  className="bg-muted border border-border rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-foreground shrink-0"
+                >
+                  {SOURCE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => setPartnerModalOpen(true)}
+                  className="bg-primary hover:bg-primary/95 text-primary-foreground font-black px-3 py-1.5 rounded-xl text-[11px] flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>Import Partner Ride</span>
+                </button>
+
                 <button
                   onClick={loadBookings}
                   disabled={loadingBookings}
@@ -1216,9 +1590,9 @@ Have a pleasant and safe journey with us!
                     className="bg-card border border-border rounded-2xl p-4 sm:p-5 shadow-card hover:shadow-md transition-shadow flex flex-col justify-between"
                   >
                     <div>
-                      {/* 1. Header: Booking ID, Trip Type badge, Status badge */}
+                      {/* 1. Header: Booking ID, Trip Type badge, Source badge, Status badge */}
                       <div className="flex items-center justify-between gap-2 mb-3">
-                        <div className="flex items-center gap-1.5 sm:gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-black text-primary bg-primary/10 px-2.5 py-1 rounded-lg">
                             {b.bookingId}
                           </span>
@@ -1231,6 +1605,12 @@ Have a pleasant and safe journey with us!
                           >
                             {b.tripType === "round" ? "Round Trip" : "One-Way"}
                           </span>
+                          {b.source && b.source !== "website" && (
+                            <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${getSourceBadgeMeta(b.source).cls}`}>
+                              {getSourceBadgeMeta(b.source).label}
+                              {b.externalBookingRef ? ` • ${b.externalBookingRef}` : ""}
+                            </span>
+                          )}
                         </div>
 
                         <span
@@ -1600,6 +1980,33 @@ Have a pleasant and safe journey with us!
         {/* ============================================================== */}
         {activeTab === "vehicles" && (
           <div className="space-y-4 animate-fade-in">
+            {/* Fleet Document Expiry Alert Banner */}
+            {(fleetExpirySummary.expiredCount > 0 || fleetExpirySummary.expiringSoonCount > 0) && (
+              <div
+                className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  fleetExpirySummary.expiredCount > 0
+                    ? "bg-destructive/10 border-destructive/30 text-destructive"
+                    : "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-400"
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-wider">
+                      Fleet Compliance Alert
+                    </p>
+                    <p className="text-xs font-bold mt-0.5">
+                      {fleetExpirySummary.expiredCount > 0 && `${fleetExpirySummary.expiredCount} vehicle(s) have EXPIRED documents. `}
+                      {fleetExpirySummary.expiringSoonCount > 0 && `${fleetExpirySummary.expiringSoonCount} vehicle(s) expiring within 30 days.`}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[11px] font-black uppercase px-3 py-1 rounded-xl bg-background/80 border border-border text-foreground shrink-0">
+                  Update Expiry Dates Before Dispatch
+                </span>
+              </div>
+            )}
+
             {/* Top Bar */}
             <div className="bg-card p-3 sm:p-4 rounded-2xl border border-border flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
@@ -1620,7 +2027,7 @@ Have a pleasant and safe journey with us!
               </div>
 
               <button
-                onClick={() => setVehicleModalOpen(true)}
+                onClick={openAddVehicleModal}
                 className="bg-primary hover:bg-primary/95 text-primary-foreground font-black px-4 py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all"
               >
                 <Plus className="w-4 h-4" />
@@ -1677,6 +2084,22 @@ Have a pleasant and safe journey with us!
 
                         {/* Vehicle Document Expiry Details */}
                         <div className="my-3 py-2.5 px-3 bg-muted/60 rounded-xl text-xs space-y-1.5 border border-border/50">
+                          <div className="flex justify-between items-center pb-1 border-b border-border/40">
+                            <span className="text-muted-foreground font-semibold">Compliance:</span>
+                            <span
+                              className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                                v.complianceStatus === "expired"
+                                  ? "bg-destructive/15 text-destructive"
+                                  : v.complianceStatus === "expiring_soon"
+                                  ? "bg-amber-500/15 text-amber-600"
+                                  : v.complianceStatus === "compliant"
+                                  ? "bg-green-500/15 text-green-600"
+                                  : "bg-muted text-muted-foreground"
+                              }`}
+                            >
+                              {v.complianceSummary || "Valid"}
+                            </span>
+                          </div>
                           <div className="flex justify-between items-center">
                             <span className="text-muted-foreground">Driver:</span>
                             <span className="font-bold text-foreground">
@@ -1684,23 +2107,30 @@ Have a pleasant and safe journey with us!
                             </span>
                           </div>
                           <div className="flex justify-between items-center">
-                            <span className="text-muted-foreground">Insurance Expiry:</span>
+                            <span className="text-muted-foreground">Insurance / FC:</span>
                             <span className="font-bold text-foreground">
-                              {v.insuranceExpiry || "2027-12-31"}
+                              {v.insuranceExpiry || "—"} / {v.fitnessExpiry || "—"}
                             </span>
                           </div>
                           <div className="flex justify-between items-center">
-                            <span className="text-muted-foreground">Fitness Expiry:</span>
-                            <span className="font-bold text-foreground">
-                              {v.fitnessExpiry || "2028-06-30"}
+                            <span className="text-muted-foreground">RC / Permit / PUC:</span>
+                            <span className="font-bold text-foreground text-[11px]">
+                              {v.rcExpiry || "—"} • {v.permitExpiry || "—"} • {v.pucExpiry || "—"}
                             </span>
                           </div>
                         </div>
                       </div>
 
-                      {/* Status Toggle */}
-                      <div className="mt-2 pt-3 border-t border-border flex items-center justify-between">
-                        <span className="text-xs font-bold text-muted-foreground">Vehicle Status:</span>
+                      {/* Status Toggle & Edit Dates */}
+                      <div className="mt-2 pt-3 border-t border-border flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditVehicleModal(v)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary text-xs font-black transition-colors"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit Docs</span>
+                        </button>
                         <select
                           value={v.status}
                           onChange={(e) => handleUpdateVehicleStatus(v.id, e.target.value)}
@@ -1823,6 +2253,60 @@ Have a pleasant and safe journey with us!
                       className="w-full px-3 py-2 bg-background border border-border rounded-xl text-foreground font-bold text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
                     />
                   </div>
+
+                  {/* Extended Pricing Rules (Protected: future trips only) */}
+                  <div className="pt-2 border-t border-border/60 space-y-2">
+                    <p className="text-[10px] font-black uppercase text-muted-foreground">
+                      Extended Add-On Rules (₹)
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-muted-foreground mb-0.5">Default Toll</label>
+                        <input
+                          type="number"
+                          value={v.defaultToll ?? 0}
+                          onChange={(e) => handlePricingFieldChange(idx, "defaultToll", parseFloat(e.target.value) || 0)}
+                          className="w-full px-2 py-1.5 bg-background border border-border rounded-lg text-foreground font-bold text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-muted-foreground mb-0.5">Parking Fee</label>
+                        <input
+                          type="number"
+                          value={v.defaultParking ?? 0}
+                          onChange={(e) => handlePricingFieldChange(idx, "defaultParking", parseFloat(e.target.value) || 0)}
+                          className="w-full px-2 py-1.5 bg-background border border-border rounded-lg text-foreground font-bold text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-muted-foreground mb-0.5">State Permit</label>
+                        <input
+                          type="number"
+                          value={v.defaultPermit ?? 0}
+                          onChange={(e) => handlePricingFieldChange(idx, "defaultPermit", parseFloat(e.target.value) || 0)}
+                          className="w-full px-2 py-1.5 bg-background border border-border rounded-lg text-foreground font-bold text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-muted-foreground mb-0.5">Hill Surcharge</label>
+                        <input
+                          type="number"
+                          value={v.hillStationSurcharge ?? 0}
+                          onChange={(e) => handlePricingFieldChange(idx, "hillStationSurcharge", parseFloat(e.target.value) || 0)}
+                          className="w-full px-2 py-1.5 bg-background border border-border rounded-lg text-foreground font-bold text-xs"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-muted-foreground mb-0.5">Waiting Charge (₹ / hr)</label>
+                      <input
+                        type="number"
+                        value={v.waitingChargePerHour ?? 0}
+                        onChange={(e) => handlePricingFieldChange(idx, "waitingChargePerHour", parseFloat(e.target.value) || 0)}
+                        className="w-full px-2 py-1.5 bg-background border border-border rounded-lg text-foreground font-bold text-xs"
+                      />
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1834,30 +2318,130 @@ Have a pleasant and safe journey with us!
         {/* ============================================================== */}
         {activeTab === "reports" && (
           <div className="space-y-5 animate-fade-in">
+            {/* Date Range, Source Filter & CSV Export Controls */}
+            <div className="bg-card border border-border rounded-2xl p-4 shadow-card flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {[
+                  { id: "all", label: "All Time" },
+                  { id: "today", label: "Today" },
+                  { id: "week", label: "This Week" },
+                  { id: "month", label: "This Month" },
+                ].map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleApplyReportPreset(p.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition-colors ${
+                      reportDatePreset === p.id
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+
+                <input
+                  type="date"
+                  value={reportStartDate}
+                  onChange={(e) => {
+                    setReportDatePreset("custom");
+                    setReportStartDate(e.target.value);
+                  }}
+                  className="bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs font-bold"
+                />
+                <span className="text-xs text-muted-foreground font-bold">to</span>
+                <input
+                  type="date"
+                  value={reportEndDate}
+                  onChange={(e) => {
+                    setReportDatePreset("custom");
+                    setReportEndDate(e.target.value);
+                  }}
+                  className="bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs font-bold"
+                />
+
+                <select
+                  value={reportSourceFilter}
+                  onChange={(e) => {
+                    const src = e.target.value;
+                    setReportSourceFilter(src);
+                    loadReports({ startDate: reportStartDate, endDate: reportEndDate, source: src });
+                  }}
+                  className="bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs font-bold"
+                >
+                  {SOURCE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => loadReports()}
+                  disabled={loadingReports}
+                  className="px-3 py-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary text-xs font-black flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingReports ? "animate-spin" : ""}`} />
+                  <span>Apply</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={exportingCsv === "bookings"}
+                  onClick={() => handleExportCsv("bookings")}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 shadow-sm"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingCsv === "bookings" ? "Exporting..." : "Export Bookings CSV"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingCsv === "drivers"}
+                  onClick={() => handleExportCsv("drivers")}
+                  className="px-3.5 py-2 rounded-xl bg-primary hover:bg-primary/95 text-primary-foreground text-xs font-black flex items-center gap-1.5 shadow-sm"
+                >
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span>{exportingCsv === "drivers" ? "Exporting..." : "Export Driver Ledger CSV"}</span>
+                </button>
+              </div>
+            </div>
+
             {/* Reports Top Metrics */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
               <div className="bg-card border border-border rounded-2xl p-4 shadow-card">
-                <span className="text-xs font-bold text-muted-foreground uppercase">Total Fare Revenue</span>
-                <p className="text-2xl font-black text-primary mt-1">₹{reportsData?.totalRevenue || 0}</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">from active & completed trips</p>
+                <span className="text-xs font-bold text-muted-foreground uppercase">Gross Trip Revenue</span>
+                <p className="text-2xl font-black text-primary mt-1">{formatInr(reportsData?.totalRevenue || 0)}</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Base {formatInr(reportsData?.financialTotals?.baseFare || 0)} + Bata {formatInr(reportsData?.financialTotals?.driverAllowance || 0)}
+                </p>
               </div>
 
               <div className="bg-card border border-border rounded-2xl p-4 shadow-card">
-                <span className="text-xs font-bold text-muted-foreground uppercase">Confirmed Conversion</span>
-                <p className="text-2xl font-black text-green-600 mt-1">{reportsData?.conversionRate || 0}%</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">confirmed bookings / total enquiries</p>
+                <span className="text-xs font-bold text-muted-foreground uppercase">Toll & Other Add-Ons</span>
+                <p className="text-2xl font-black text-foreground mt-1">
+                  {formatInr((reportsData?.financialTotals?.tollCharges || 0) + (reportsData?.financialTotals?.otherCharges || 0))}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Toll {formatInr(reportsData?.financialTotals?.tollCharges || 0)} • Other {formatInr(reportsData?.financialTotals?.otherCharges || 0)}
+                </p>
               </div>
 
               <div className="bg-card border border-border rounded-2xl p-4 shadow-card">
-                <span className="text-xs font-bold text-muted-foreground uppercase">Cancellation Rate</span>
-                <p className="text-2xl font-black text-destructive mt-1">{reportsData?.cancellationRate || 0}%</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">{reportsData?.cancelledTrips || 0} cancelled bookings</p>
+                <span className="text-xs font-bold text-muted-foreground uppercase">Balance Due (Cash/UPI)</span>
+                <p className="text-2xl font-black text-amber-600 mt-1">{formatInr(reportsData?.financialTotals?.balanceAmount || 0)}</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Advance Paid: {formatInr(reportsData?.financialTotals?.advancePaid || 0)}
+                </p>
               </div>
 
               <div className="bg-card border border-border rounded-2xl p-4 shadow-card">
                 <span className="text-xs font-bold text-muted-foreground uppercase">Completed Journeys</span>
-                <p className="text-2xl font-black text-foreground mt-1">{reportsData?.completedTrips || 0}</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">out of {reportsData?.totalBookings || 0} bookings</p>
+                <p className="text-2xl font-black text-green-600 mt-1">{reportsData?.completedTrips || 0}</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Conv {reportsData?.conversionRate || 0}% • Cancel {reportsData?.cancellationRate || 0}%
+                </p>
               </div>
             </div>
 
@@ -1921,37 +2505,78 @@ Have a pleasant and safe journey with us!
               </div>
             </div>
 
-            {/* Driver Performance Table */}
+            {/* Platform Source Breakdown (Website / MMT / Goibibo / B2B) */}
+            {reportsData?.sourceBreakdown && reportsData.sourceBreakdown.length > 0 && (
+              <div className="bg-card border border-border rounded-2xl p-5 shadow-card">
+                <h3 className="font-black text-sm uppercase text-foreground mb-3 flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-primary" />
+                  <span>Booking Volume by Source Platform</span>
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
+                  {reportsData.sourceBreakdown.map((item) => {
+                    const meta = getSourceBadgeMeta(item.source);
+                    return (
+                      <div key={item.source} className="p-3 rounded-xl bg-muted/50 border border-border">
+                        <span className={`inline-block text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${meta.cls}`}>
+                          {meta.label}
+                        </span>
+                        <p className="text-lg font-black text-foreground mt-1.5">{item.count} trips</p>
+                        <p className="text-[11px] font-bold text-primary">{formatInr(item.revenue)}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Driver Settlement Ledger (Itemized Base + Bata + Toll + Other + Balance) */}
             <div className="bg-card border border-border rounded-2xl p-5 shadow-card">
-              <h3 className="font-black text-sm uppercase text-foreground mb-3 flex items-center gap-2">
-                <Award className="w-4 h-4 text-primary" />
-                <span>Driver Performance & Dispatch Records</span>
-              </h3>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                <h3 className="font-black text-sm uppercase text-foreground flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-primary" />
+                  <span>Driver Settlement Ledger (Accounts & Payouts)</span>
+                </h3>
+                <span className="text-[11px] font-bold text-muted-foreground">
+                  Driver Expense = Bata + Toll + Other
+                </span>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-muted text-muted-foreground uppercase text-[10px] font-black border-b border-border">
                     <tr>
-                      <th className="p-3">Driver Name</th>
-                      <th className="p-3">Mobile</th>
-                      <th className="p-3">Trips Completed</th>
-                      <th className="p-3">Rating</th>
-                      <th className="p-3">Total Revenue</th>
-                      <th className="p-3">Current Status</th>
+                      <th className="p-3">Driver</th>
+                      <th className="p-3">Trips (Done)</th>
+                      <th className="p-3">Base Fare</th>
+                      <th className="p-3">Allowance (Bata)</th>
+                      <th className="p-3">Toll</th>
+                      <th className="p-3">Other</th>
+                      <th className="p-3">Bata+Toll+Other</th>
+                      <th className="p-3">Gross Total</th>
+                      <th className="p-3">Balance Due</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {(reportsData?.driverStats && reportsData.driverStats.length > 0 ? reportsData.driverStats : drivers).map((d, i) => (
+                    {(reportsData?.driverLedger && reportsData.driverLedger.length > 0
+                      ? reportsData.driverLedger
+                      : (reportsData?.driverStats || [])
+                    ).map((d, i) => (
                       <tr key={i} className="hover:bg-muted/40 transition-colors">
-                        <td className="p-3 font-bold text-foreground">{d.name}</td>
-                        <td className="p-3 text-muted-foreground font-semibold">{d.phone}</td>
-                        <td className="p-3 font-black text-primary">{d.trips || d.totalTrips || 0}</td>
-                        <td className="p-3 font-bold text-amber-500">⭐ {d.rating || "4.9"}</td>
-                        <td className="p-3 font-bold text-foreground">₹{d.revenue || "0"}</td>
                         <td className="p-3">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-500/10 text-green-600">
-                            {d.status || "Active"}
-                          </span>
+                          <p className="font-bold text-foreground">{d.name}</p>
+                          <p className="text-[11px] text-muted-foreground">{d.phone}</p>
                         </td>
+                        <td className="p-3 font-black text-primary">
+                          {d.trips || 0} <span className="text-muted-foreground font-semibold">({d.completedTrips || 0})</span>
+                        </td>
+                        <td className="p-3 font-bold text-foreground">{formatInr(d.baseFare || 0)}</td>
+                        <td className="p-3 font-bold text-blue-600">{formatInr(d.driverAllowance || 0)}</td>
+                        <td className="p-3 font-bold text-foreground">{formatInr(d.tollCharges || 0)}</td>
+                        <td className="p-3 font-bold text-foreground">{formatInr(d.otherCharges || 0)}</td>
+                        <td className="p-3 font-black text-indigo-600">
+                          {formatInr(d.driverExpenseTotal || ((d.driverAllowance || 0) + (d.tollCharges || 0) + (d.otherCharges || 0)))}
+                        </td>
+                        <td className="p-3 font-black text-foreground">{formatInr(d.revenue || 0)}</td>
+                        <td className="p-3 font-black text-amber-600">{formatInr(d.balanceAmount || 0)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -2600,36 +3225,59 @@ Have a pleasant and safe journey with us!
       )}
 
       {/* ============================================================== */}
-      {/* MODAL 3: ADD NEW VEHICLE MODAL                                 */}
+      {/* MODAL 3: ADD / EDIT VEHICLE MODAL                              */}
       {/* ============================================================== */}
       {vehicleModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
           <div className="bg-card border border-border rounded-3xl p-5 sm:p-7 max-w-md w-full shadow-2xl animate-fade-in max-h-[88vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3.5 border-b border-border mb-4">
-              <h3 className="text-base sm:text-lg font-black text-foreground">Add Vehicle to Fleet</h3>
+              <h3 className="text-base sm:text-lg font-black text-foreground flex items-center gap-2">
+                <Car className="w-5 h-5 text-primary" />
+                <span>{editingVehicle ? "Edit Vehicle & Compliance Dates" : "Add Vehicle to Fleet"}</span>
+              </h3>
               <button
-                onClick={() => setVehicleModalOpen(false)}
+                onClick={() => {
+                  setVehicleModalOpen(false);
+                  setEditingVehicle(null);
+                }}
                 className="p-1.5 text-muted-foreground hover:text-foreground rounded-lg"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateVehicle} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
-                  Vehicle Category *
-                </label>
-                <select
-                  value={newVehicle.category}
-                  onChange={(e) => setNewVehicle({ ...newVehicle, category: e.target.value })}
-                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
-                >
-                  <option value="sedan">Sedan (Dzire / Etios)</option>
-                  <option value="muv">MUV / SUV (Ertiga)</option>
-                  <option value="innova">Innova 6+1</option>
-                  <option value="crysta">Innova Crysta Luxury</option>
-                </select>
+            <form onSubmit={handleCreateOrUpdateVehicle} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                    Vehicle Category *
+                  </label>
+                  <select
+                    value={newVehicle.category}
+                    onChange={(e) => setNewVehicle({ ...newVehicle, category: e.target.value })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  >
+                    <option value="sedan">Sedan (Dzire / Etios)</option>
+                    <option value="muv">MUV / SUV (Ertiga)</option>
+                    <option value="innova">Innova 6+1</option>
+                    <option value="crysta">Innova Crysta Luxury</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                    Assigned Driver
+                  </label>
+                  <select
+                    value={newVehicle.assignedDriverId || ""}
+                    onChange={(e) => setNewVehicle({ ...newVehicle, assignedDriverId: e.target.value })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  >
+                    <option value="">Unassigned</option>
+                    {drivers.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -2662,7 +3310,7 @@ Have a pleasant and safe journey with us!
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                  <label className="block text-[11px] font-bold uppercase text-muted-foreground mb-1">
                     Insurance Expiry
                   </label>
                   <input
@@ -2673,7 +3321,7 @@ Have a pleasant and safe journey with us!
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase text-muted-foreground mb-1">
+                  <label className="block text-[11px] font-bold uppercase text-muted-foreground mb-1">
                     Fitness Expiry (FC)
                   </label>
                   <input
@@ -2683,12 +3331,48 @@ Have a pleasant and safe journey with us!
                     className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
                   />
                 </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-muted-foreground mb-1">
+                    RC Expiry
+                  </label>
+                  <input
+                    type="date"
+                    value={newVehicle.rcExpiry}
+                    onChange={(e) => setNewVehicle({ ...newVehicle, rcExpiry: e.target.value })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-muted-foreground mb-1">
+                    State Permit Expiry
+                  </label>
+                  <input
+                    type="date"
+                    value={newVehicle.permitExpiry}
+                    onChange={(e) => setNewVehicle({ ...newVehicle, permitExpiry: e.target.value })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-[11px] font-bold uppercase text-muted-foreground mb-1">
+                    PUC (Pollution) Expiry
+                  </label>
+                  <input
+                    type="date"
+                    value={newVehicle.pucExpiry}
+                    onChange={(e) => setNewVehicle({ ...newVehicle, pucExpiry: e.target.value })}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                  />
+                </div>
               </div>
 
               <div className="pt-2 flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setVehicleModalOpen(false)}
+                  onClick={() => {
+                    setVehicleModalOpen(false);
+                    setEditingVehicle(null);
+                  }}
                   className="w-1/3 py-2.5 rounded-xl border border-border text-foreground font-bold text-xs"
                 >
                   Cancel
@@ -2698,7 +3382,7 @@ Have a pleasant and safe journey with us!
                   disabled={savingVehicle}
                   className="w-2/3 py-2.5 rounded-xl bg-primary text-primary-foreground font-black text-xs shadow-md"
                 >
-                  {savingVehicle ? "Adding..." : "Add to Fleet"}
+                  {savingVehicle ? "Saving..." : editingVehicle ? "Save Vehicle Docs" : "Add to Fleet"}
                 </button>
               </div>
             </form>
@@ -2962,6 +3646,304 @@ Have a pleasant and safe journey with us!
                 <span>Approve & Activate Driver</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* MODAL 5: PARTNER & AGGREGATOR RIDE IMPORT (MMT/GOIBIBO/B2B/CSV) */}
+      {/* ============================================================== */}
+      {partnerModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-card border border-border rounded-3xl w-full max-w-2xl p-5 sm:p-6 shadow-2xl animate-fade-in space-y-4 my-6">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="text-base font-black text-foreground flex items-center gap-2">
+                  <ClipboardPaste className="w-5 h-5 text-primary" />
+                  <span>Import / Add Partner Ride</span>
+                </h3>
+                <p className="text-[11px] text-muted-foreground font-semibold">
+                  Centralize MakeMyTrip, Goibibo, Savaari, B2B Agent, and Phone/WhatsApp rides in one dispatch board.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPartnerModalOpen(false)}
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Mode Switcher */}
+            <div className="flex bg-muted p-1 rounded-xl gap-1">
+              {[
+                { id: "paste", label: "Smart Paste SMS / WA", icon: ClipboardPaste },
+                { id: "manual", label: "Manual Partner Entry", icon: Plus },
+                { id: "csv", label: "Upload CSV Batch", icon: Upload },
+              ].map((m) => {
+                const Icon = m.icon;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPartnerImportMode(m.id)}
+                    className={`flex-1 py-2 px-3 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
+                      partnerImportMode === m.id
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <form onSubmit={handleSubmitPartnerImport} className="space-y-4">
+              {partnerImportMode === "paste" && (
+                <div className="bg-muted/50 border border-border rounded-2xl p-3.5 space-y-2.5">
+                  <label className="block text-[11px] font-black uppercase text-muted-foreground">
+                    Paste Partner Booking Message (MMT / Goibibo / B2B WhatsApp)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={partnerRawText}
+                    onChange={(e) => setPartnerRawText(e.target.value)}
+                    placeholder={`Example:\nMMT Booking ID: MMT849201\nGuest: Ramesh Kumar 9876543210\nPickup: Pondicherry\nDrop: Chennai Airport\nDate: 2026-12-10 06:30 AM\nCab: Sedan Fare: ₹2500 Bata: ₹400`}
+                    className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={parsingPartnerText}
+                    onClick={handleParsePartnerText}
+                    className="px-4 py-2 rounded-xl bg-primary/15 hover:bg-primary/25 text-primary text-xs font-black flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{parsingPartnerText ? "Extracting..." : "Extract Ride Fields"}</span>
+                  </button>
+                </div>
+              )}
+
+              {partnerImportMode === "csv" ? (
+                <div className="space-y-3">
+                  <div className="bg-muted/50 border border-dashed border-border rounded-2xl p-4 text-center space-y-2">
+                    <Upload className="w-6 h-6 mx-auto text-primary" />
+                    <p className="text-xs font-bold text-foreground">
+                      Select CSV file (columns: Source, Ref, Customer, Phone, Pickup, Drop, Date, Time, Vehicle, BaseFare, Allowance, Toll)
+                    </p>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      onChange={handlePartnerCsvFile}
+                      className="text-xs font-semibold mx-auto block"
+                    />
+                  </div>
+                  {partnerCsvRows.length > 0 && (
+                    <div className="max-h-48 overflow-y-auto border border-border rounded-xl">
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="bg-muted font-black uppercase">
+                          <tr>
+                            <th className="p-2">Source</th>
+                            <th className="p-2">Customer</th>
+                            <th className="p-2">Route</th>
+                            <th className="p-2">Date</th>
+                            <th className="p-2">Fare</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {partnerCsvRows.map((r, idx) => (
+                            <tr key={idx}>
+                              <td className="p-2 font-bold">{r.source}</td>
+                              <td className="p-2">{r.customerName} ({r.customerPhone})</td>
+                              <td className="p-2">{r.pickup} ➔ {r.drop}</td>
+                              <td className="p-2">{r.travelDate}</td>
+                              <td className="p-2 font-black text-primary">{formatInr(r.baseFare + r.driverAllowance + r.tollCharges + r.otherCharges)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block font-bold uppercase text-muted-foreground mb-1">Partner Source *</label>
+                    <select
+                      value={partnerForm.source}
+                      onChange={(e) => setPartnerForm({ ...partnerForm, source: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-border rounded-xl font-bold"
+                    >
+                      {SOURCE_OPTIONS.filter((s) => s.value !== "all").map((s) => (
+                        <option key={s.value} value={s.value}>{s.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold uppercase text-muted-foreground mb-1">External Ref ID</label>
+                    <input
+                      type="text"
+                      placeholder="MMT-123456"
+                      value={partnerForm.externalBookingRef}
+                      onChange={(e) => setPartnerForm({ ...partnerForm, externalBookingRef: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-border rounded-xl font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold uppercase text-muted-foreground mb-1">Customer Name</label>
+                    <input
+                      type="text"
+                      placeholder="Guest Name"
+                      value={partnerForm.customerName}
+                      onChange={(e) => setPartnerForm({ ...partnerForm, customerName: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-border rounded-xl font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold uppercase text-muted-foreground mb-1">Customer Phone</label>
+                    <input
+                      type="text"
+                      placeholder="9876543210"
+                      value={partnerForm.customerPhone}
+                      onChange={(e) => setPartnerForm({ ...partnerForm, customerPhone: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-border rounded-xl font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold uppercase text-muted-foreground mb-1">Pickup Location *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Pondicherry"
+                      value={partnerForm.pickup}
+                      onChange={(e) => setPartnerForm({ ...partnerForm, pickup: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-border rounded-xl font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold uppercase text-muted-foreground mb-1">Drop Location *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Chennai Airport"
+                      value={partnerForm.drop}
+                      onChange={(e) => setPartnerForm({ ...partnerForm, drop: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-border rounded-xl font-bold"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-bold uppercase text-muted-foreground mb-1">Date</label>
+                      <input
+                        type="date"
+                        value={partnerForm.travelDate}
+                        onChange={(e) => setPartnerForm({ ...partnerForm, travelDate: e.target.value })}
+                        className="w-full px-2.5 py-2 bg-background border border-border rounded-xl font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold uppercase text-muted-foreground mb-1">Time</label>
+                      <input
+                        type="text"
+                        value={partnerForm.preferredTime}
+                        onChange={(e) => setPartnerForm({ ...partnerForm, preferredTime: e.target.value })}
+                        className="w-full px-2.5 py-2 bg-background border border-border rounded-xl font-bold"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-bold uppercase text-muted-foreground mb-1">Trip Type</label>
+                      <select
+                        value={partnerForm.tripType}
+                        onChange={(e) => setPartnerForm({ ...partnerForm, tripType: e.target.value })}
+                        className="w-full px-2.5 py-2 bg-background border border-border rounded-xl font-bold"
+                      >
+                        <option value="oneway">One-Way</option>
+                        <option value="round">Round Trip</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold uppercase text-muted-foreground mb-1">Vehicle</label>
+                      <select
+                        value={partnerForm.vehicleType}
+                        onChange={(e) => setPartnerForm({ ...partnerForm, vehicleType: e.target.value })}
+                        className="w-full px-2.5 py-2 bg-background border border-border rounded-xl font-bold"
+                      >
+                        <option value="sedan">Sedan</option>
+                        <option value="muv">MUV / Ertiga</option>
+                        <option value="innova">Innova</option>
+                        <option value="crysta">Crysta</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 sm:col-span-2">
+                    <div>
+                      <label className="block font-bold uppercase text-muted-foreground mb-1">Base (₹)</label>
+                      <input
+                        type="number"
+                        value={partnerForm.baseFare}
+                        onChange={(e) => setPartnerForm({ ...partnerForm, baseFare: roundVal(e.target.value) })}
+                        className="w-full px-2 py-2 bg-background border border-border rounded-xl font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold uppercase text-muted-foreground mb-1">Bata (₹)</label>
+                      <input
+                        type="number"
+                        value={partnerForm.driverAllowance}
+                        onChange={(e) => setPartnerForm({ ...partnerForm, driverAllowance: roundVal(e.target.value) })}
+                        className="w-full px-2 py-2 bg-background border border-border rounded-xl font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold uppercase text-muted-foreground mb-1">Toll (₹)</label>
+                      <input
+                        type="number"
+                        value={partnerForm.tollCharges}
+                        onChange={(e) => setPartnerForm({ ...partnerForm, tollCharges: roundVal(e.target.value) })}
+                        className="w-full px-2 py-2 bg-background border border-border rounded-xl font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold uppercase text-muted-foreground mb-1">Comm (₹)</label>
+                      <input
+                        type="number"
+                        value={partnerForm.partnerCommission}
+                        onChange={(e) => setPartnerForm({ ...partnerForm, partnerCommission: roundVal(e.target.value) })}
+                        className="w-full px-2 py-2 bg-background border border-border rounded-xl font-bold"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-2 flex gap-3 border-t border-border">
+                <button
+                  type="button"
+                  onClick={() => setPartnerModalOpen(false)}
+                  className="w-1/3 py-2.5 rounded-xl border border-border text-foreground font-bold text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={importingPartner}
+                  className="w-2/3 py-2.5 rounded-xl bg-primary text-primary-foreground font-black text-xs shadow-md flex items-center justify-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {importingPartner
+                      ? "Importing..."
+                      : partnerImportMode === "csv"
+                      ? `Import ${partnerCsvRows.length} CSV Rides`
+                      : "Import & Dispatch Ride"}
+                  </span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

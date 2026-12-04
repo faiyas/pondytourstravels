@@ -11,6 +11,8 @@ from config.admin_api import (
     admin_lead_convert,
     admin_bookings_list,
     admin_booking_update,
+    admin_bookings_parse_text,
+    admin_bookings_import,
     admin_pricing_manage,
     admin_drivers_manage,
     admin_driver_detail,
@@ -18,6 +20,7 @@ from config.admin_api import (
     admin_vehicles_manage,
     admin_vehicle_detail,
     admin_reports_data,
+    admin_reports_export,
     admin_settings_manage,
 )
 
@@ -58,6 +61,8 @@ urlpatterns = [
     path('api/admin/leads/<int:pk>/', admin_lead_update, name='admin_lead_update'),
     path('api/admin/leads/<int:pk>/convert/', admin_lead_convert, name='admin_lead_convert'),
     path('api/admin/bookings/', admin_bookings_list, name='admin_bookings_list'),
+    path('api/admin/bookings/parse-text/', admin_bookings_parse_text, name='admin_bookings_parse_text'),
+    path('api/admin/bookings/import/', admin_bookings_import, name='admin_bookings_import'),
     path('api/admin/bookings/<int:pk>/', admin_booking_update, name='admin_booking_update'),
     path('api/admin/pricing/', admin_pricing_manage, name='admin_pricing_manage'),
     path('api/admin/drivers/', admin_drivers_manage, name='admin_drivers_manage'),
@@ -66,6 +71,7 @@ urlpatterns = [
     path('api/admin/vehicles/', admin_vehicles_manage, name='admin_vehicles_manage'),
     path('api/admin/vehicles/<int:pk>/', admin_vehicle_detail, name='admin_vehicle_detail'),
     path('api/admin/reports/', admin_reports_data, name='admin_reports_data'),
+    path('api/admin/reports/export/', admin_reports_export, name='admin_reports_export'),
     path('api/admin/settings/', admin_settings_manage, name='admin_settings_manage'),
 
     # Driver Portal Endpoints (Mobile + Password - No Email)

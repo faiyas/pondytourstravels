@@ -19,6 +19,11 @@ def get_pricing_matrix(request):
             'min_roundtrip_km': v.min_roundtrip_km,
             'driver_allowance': float(v.driver_allowance_per_day),
             'over_400km_allowance': float(v.over_400km_driver_allowance),
+            'default_toll': float(v.default_toll),
+            'default_parking': float(v.default_parking),
+            'default_permit': float(v.default_permit),
+            'hill_station_surcharge': float(v.hill_station_surcharge),
+            'waiting_charge_per_hour': float(v.waiting_charge_per_hour),
         }
     return Response(data)
 

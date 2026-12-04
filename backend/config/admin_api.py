@@ -7,6 +7,8 @@ from rest_framework.authtoken.models import Token
 from django.contrib.auth import authenticate
 from django.utils import timezone
 from django.db.models import Q, Count
+from django.http import HttpResponse
+import csv
 import datetime
 
 from leads.models import Lead
@@ -19,6 +21,7 @@ from bookings.billing_utils import (
     apply_booking_billing_update,
     round_inr,
 )
+from bookings.partner_utils import parse_partner_booking_text, compute_vehicle_compliance
 from pricing.models import VehiclePricing
 from analytics.models import AnalyticsEvent
 from website_cms.models import SiteSetting
@@ -211,6 +214,10 @@ def admin_leads_list(request):
     if status_filter and status_filter != 'all':
         queryset = queryset.filter(status=status_filter)
 
+    source_filter = request.GET.get('source')
+    if source_filter and source_filter != 'all':
+        queryset = queryset.filter(source=source_filter)
+
     search = request.GET.get('search')
     if search:
         search = search.strip()
@@ -218,7 +225,8 @@ def admin_leads_list(request):
             Q(customer_name__icontains=search) |
             Q(customer_phone__icontains=search) |
             Q(pickup__icontains=search) |
-            Q(drop__icontains=search)
+            Q(drop__icontains=search) |
+            Q(external_booking_ref__icontains=search)
         )
 
     leads_data = []
@@ -230,6 +238,8 @@ def admin_leads_list(request):
         leads_data.append({
             'id': lead.id,
             'bookingId': booking_id,
+            'source': getattr(lead, 'source', 'website') or 'website',
+            'externalBookingRef': getattr(lead, 'external_booking_ref', None),
             'customerName': lead.customer_name,
             'customerPhone': lead.customer_phone,
             'customerEmail': lead.customer_email,
@@ -335,12 +345,19 @@ def admin_bookings_list(request):
     if status_filter and status_filter != 'all':
         queryset = queryset.filter(status=status_filter)
 
+    source_filter = request.GET.get('source')
+    if source_filter and source_filter != 'all':
+        queryset = queryset.filter(lead__source=source_filter)
+
     bookings_data = []
     for b in queryset[:150]:
         billing = get_booking_billing_snapshot(b)
         bookings_data.append({
             'id': b.id,
             'bookingId': b.booking_id,
+            'source': getattr(b.lead, 'source', 'website') or 'website',
+            'externalBookingRef': getattr(b.lead, 'external_booking_ref', None),
+            'partnerCommission': round_inr(getattr(b, 'partner_commission', 0) or 0),
             'status': b.status,
             'customerName': b.lead.customer_name,
             'customerPhone': b.lead.customer_phone,
@@ -441,7 +458,38 @@ def admin_booking_update(request, pk):
             if matched_drv:
                 booking.driver = matched_drv
     if 'vehicleNumber' in data:
-        booking.vehicle_number = data['vehicleNumber']
+        target_reg = str(data['vehicleNumber'] or '').strip().upper()
+        if not force and target_reg:
+            matched_vehicle = Vehicle.objects.filter(registration_number__iexact=target_reg).first()
+            if matched_vehicle:
+                compliance = compute_vehicle_compliance(matched_vehicle)
+                if compliance['complianceStatus'] == 'expired':
+                    expired_docs = ", ".join(
+                        a['doc'] for a in compliance['alerts'] if a['severity'] == 'expired'
+                    )
+                    return Response({
+                        'success': False,
+                        'hasConflict': True,
+                        'conflictType': 'vehicle_expired',
+                        'conflictMessage': (
+                            f"Vehicle {matched_vehicle.registration_number} ({matched_vehicle.model_name}) "
+                            f"has EXPIRED compliance documents ({expired_docs}). Assign anyway?"
+                        ),
+                    }, status=status.HTTP_409_CONFLICT)
+        booking.vehicle_number = target_reg if target_reg else data['vehicleNumber']
+
+    if 'partnerCommission' in data and data['partnerCommission'] is not None:
+        booking.partner_commission = round_inr(data['partnerCommission'])
+
+    lead_changed = False
+    if 'source' in data and data['source']:
+        booking.lead.source = data['source']
+        lead_changed = True
+    if 'externalBookingRef' in data:
+        booking.lead.external_booking_ref = data['externalBookingRef'] or None
+        lead_changed = True
+    if lead_changed:
+        booking.lead.save()
 
     # Itemized trip billing update (baseFare + driverAllowance + tollCharges + otherCharges)
     has_itemized = any(
@@ -492,6 +540,11 @@ def admin_pricing_manage(request):
                 'minRoundtripKm': v.min_roundtrip_km,
                 'driverAllowance': float(v.driver_allowance_per_day),
                 'over400Allowance': float(v.over_400km_driver_allowance),
+                'defaultToll': float(v.default_toll),
+                'defaultParking': float(v.default_parking),
+                'defaultPermit': float(v.default_permit),
+                'hillStationSurcharge': float(v.hill_station_surcharge),
+                'waitingChargePerHour': float(v.waiting_charge_per_hour),
                 'isActive': v.is_active,
             })
         return Response({'pricing': data})
@@ -509,6 +562,11 @@ def admin_pricing_manage(request):
                 min_roundtrip_km=item.get('minRoundtripKm', 250),
                 driver_allowance_per_day=item.get('driverAllowance', 400.0),
                 over_400km_driver_allowance=item.get('over400Allowance', 600.0),
+                default_toll=item.get('defaultToll', 0.0),
+                default_parking=item.get('defaultParking', 0.0),
+                default_permit=item.get('defaultPermit', 0.0),
+                hill_station_surcharge=item.get('hillStationSurcharge', 0.0),
+                waiting_charge_per_hour=item.get('waitingChargePerHour', 0.0),
                 is_active=item.get('isActive', True),
             )
         return Response({'success': True, 'message': 'Vehicle pricing matrix updated successfully.'})
@@ -685,22 +743,48 @@ def admin_vehicles_manage(request):
                 vehicles = Vehicle.objects.select_related('assigned_driver').all().order_by('-created_at')
 
             data = []
+            expired_count = 0
+            expiring_soon_count = 0
+            compliant_count = 0
             for v in vehicles:
+                compliance = compute_vehicle_compliance(v)
+                if compliance['complianceStatus'] == 'expired':
+                    expired_count += 1
+                elif compliance['complianceStatus'] == 'expiring_soon':
+                    expiring_soon_count += 1
+                elif compliance['complianceStatus'] == 'compliant':
+                    compliant_count += 1
                 data.append({
                     'id': v.id,
                     'category': v.category,
                     'modelName': v.model_name,
                     'registrationNumber': v.registration_number,
+                    'assignedDriverId': v.assigned_driver.id if v.assigned_driver else None,
                     'assignedDriver': v.assigned_driver.name if v.assigned_driver else None,
                     'driverPhone': v.assigned_driver.phone if v.assigned_driver else None,
                     'insuranceExpiry': str(v.insurance_expiry) if v.insurance_expiry else None,
                     'fitnessExpiry': str(v.fitness_expiry) if v.fitness_expiry else None,
+                    'rcExpiry': str(v.rc_expiry) if getattr(v, 'rc_expiry', None) else None,
+                    'permitExpiry': str(v.permit_expiry) if getattr(v, 'permit_expiry', None) else None,
+                    'pucExpiry': str(v.puc_expiry) if getattr(v, 'puc_expiry', None) else None,
+                    **compliance,
                     'status': v.status,
                     'createdAt': v.created_at.isoformat(),
                 })
-            return Response({'vehicles': data})
+            return Response({
+                'vehicles': data,
+                'expirySummary': {
+                    'expiredCount': expired_count,
+                    'expiringSoonCount': expiring_soon_count,
+                    'compliantCount': compliant_count,
+                    'totalCount': len(data),
+                },
+            })
         except Exception:
-            return Response({'vehicles': DEFAULT_VEHICLES})
+            return Response({
+                'vehicles': DEFAULT_VEHICLES,
+                'expirySummary': {'expiredCount': 0, 'expiringSoonCount': 0, 'compliantCount': len(DEFAULT_VEHICLES), 'totalCount': len(DEFAULT_VEHICLES)},
+            })
 
     if request.method == 'POST':
         data = request.data
@@ -716,6 +800,9 @@ def admin_vehicles_manage(request):
                 assigned_driver=driver_obj,
                 insurance_expiry=data.get('insuranceExpiry') or None,
                 fitness_expiry=data.get('fitnessExpiry') or None,
+                rc_expiry=data.get('rcExpiry') or None,
+                permit_expiry=data.get('permitExpiry') or None,
+                puc_expiry=data.get('pucExpiry') or None,
                 status=data.get('status', 'active'),
             )
             return Response({'success': True, 'vehicleId': vehicle.id})
@@ -751,75 +838,352 @@ def admin_vehicle_detail(request, pk):
         vehicle.insurance_expiry = data['insuranceExpiry'] or None
     if 'fitnessExpiry' in data:
         vehicle.fitness_expiry = data['fitnessExpiry'] or None
+    if 'rcExpiry' in data:
+        vehicle.rc_expiry = data['rcExpiry'] or None
+    if 'permitExpiry' in data:
+        vehicle.permit_expiry = data['permitExpiry'] or None
+    if 'pucExpiry' in data:
+        vehicle.puc_expiry = data['pucExpiry'] or None
     if 'assignedDriverId' in data:
-        vehicle.assigned_driver = Driver.objects.filter(pk=data['assignedDriverId']).first()
+        vehicle.assigned_driver = Driver.objects.filter(pk=data['assignedDriverId']).first() if data['assignedDriverId'] else None
 
     vehicle.save()
     return Response({'success': True, 'vehicleId': vehicle.id})
 
 
 # ============================================================================
-# REPORTS & ANALYTICS
+# PARTNER & AGGREGATOR RIDE MANAGER (MMT / GOIBIBO / SAVAARI / B2B / CSV)
 # ============================================================================
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def admin_bookings_parse_text(request):
+    """Parse pasted MakeMyTrip / Goibibo / B2B SMS or WhatsApp dispatch text into structured booking fields."""
+    raw_text = (request.data.get('text') or '').strip()
+    if not raw_text:
+        return Response({'success': False, 'error': 'Paste a partner message or booking SMS first.'}, status=status.HTTP_400_BAD_REQUEST)
+    parsed = parse_partner_booking_text(raw_text)
+    return Response({'success': True, 'parsed': parsed})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def admin_bookings_import(request):
+    """Create one or many Lead + Booking records from partner portals, manual dispatch, or CSV upload."""
+    payload = request.data
+    rides = payload.get('rides') if isinstance(payload.get('rides'), list) else [payload]
+    if not rides:
+        return Response({'success': False, 'error': 'No booking rows supplied.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    valid_sources = {code for code, _ in Lead.SOURCE_CHOICES}
+    created = []
+    errors = []
+
+    for idx, item in enumerate(rides):
+        if not isinstance(item, dict):
+            continue
+        pickup = str(item.get('pickup') or '').strip()
+        drop = str(item.get('drop') or '').strip()
+        if not pickup or not drop:
+            errors.append({'row': idx + 1, 'error': 'Pickup and Drop locations are required.'})
+            continue
+
+        source = str(item.get('source') or 'b2b_agent').strip().lower()
+        if source not in valid_sources:
+            source = 'b2b_agent'
+
+        trip_type = 'round' if str(item.get('tripType') or '').lower().startswith('round') else 'oneway'
+        vehicle_type = str(item.get('vehicleType') or 'sedan').strip().lower()
+        travel_date = item.get('travelDate') or str(timezone.localdate())
+        preferred_time = str(item.get('preferredTime') or '06:00 AM').strip()
+
+        base_fare_val = item.get('baseFare')
+        allowance_val = item.get('driverAllowance')
+        toll_val = round_inr(item.get('tollCharges') or 0)
+        other_val = round_inr(item.get('otherCharges') or 0)
+        total_val = round_inr(item.get('totalFare') or item.get('estimatedFare') or 0)
+
+        if base_fare_val is None or str(base_fare_val).strip() == '':
+            base_fare, allowance = split_initial_fare_and_allowance(
+                max(0, total_val - toll_val - other_val),
+                vehicle_type,
+                allowance_val if allowance_val not in (None, '') else None,
+            )
+        else:
+            base_fare = round_inr(base_fare_val)
+            allowance = round_inr(allowance_val if allowance_val not in (None, '') else 0)
+
+        gross_total = base_fare + allowance + toll_val + other_val
+        advance_paid = round_inr(item.get('advancePaid') or 0)
+        partner_comm = round_inr(item.get('partnerCommission') or 0)
+
+        lead = Lead.objects.create(
+            trip_type=trip_type,
+            pickup=pickup,
+            drop=drop,
+            travel_date=travel_date,
+            preferred_time=preferred_time,
+            vehicle_type=vehicle_type,
+            customer_name=str(item.get('customerName') or 'Partner Guest').strip()[:120],
+            customer_phone=str(item.get('customerPhone') or '0000000000').strip()[:20],
+            customer_email=str(item.get('customerEmail') or '').strip() or None,
+            requirements=str(item.get('requirements') or item.get('adminNotes') or '').strip() or None,
+            distance_km=float(item.get('distanceKm') or 0),
+            estimated_fare=gross_total,
+            source=source,
+            external_booking_ref=str(item.get('externalBookingRef') or '').strip() or None,
+            status='converted',
+        )
+
+        driver_name = str(item.get('driverName') or '').strip() or None
+        driver_phone = str(item.get('driverPhone') or '').strip() or None
+        vehicle_number = str(item.get('vehicleNumber') or '').strip().upper() or None
+        matched_driver = None
+        if driver_phone:
+            clean_drv = ''.join(c for c in driver_phone if c.isdigit())[-10:]
+            if len(clean_drv) == 10:
+                matched_driver = Driver.objects.filter(phone__endswith=clean_drv).first()
+
+        initial_status = 'driver_assigned' if (driver_name or driver_phone) else 'confirmed'
+        booking = Booking.objects.create(
+            booking_id=f"PTB-{lead.id + 1000}",
+            lead=lead,
+            driver=matched_driver,
+            driver_name=driver_name,
+            driver_phone=driver_phone,
+            vehicle_number=vehicle_number,
+            status=initial_status,
+            base_fare=base_fare,
+            driver_allowance=allowance,
+            toll_charges=toll_val,
+            other_charges=other_val,
+            other_charges_note=str(item.get('otherChargesNote') or '').strip() or None,
+            actual_fare=gross_total,
+            advance_paid=advance_paid,
+            balance_amount=max(0, gross_total - advance_paid),
+            partner_commission=partner_comm,
+            admin_notes=str(item.get('adminNotes') or '').strip() or None,
+            status_history=[{
+                'status': initial_status,
+                'timestamp': timezone.now().isoformat(),
+                'note': f"Imported from {source}" + (f" (Ref: {lead.external_booking_ref})" if lead.external_booking_ref else ''),
+            }],
+        )
+        created.append({
+            'id': booking.id,
+            'bookingId': booking.booking_id,
+            'source': lead.source,
+            'externalBookingRef': lead.external_booking_ref,
+        })
+
+    if not created and errors:
+        return Response({'success': False, 'error': errors[0]['error'], 'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response({
+        'success': True,
+        'importedCount': len(created),
+        'bookings': created,
+        'errors': errors,
+    })
+
+
+# ============================================================================
+# REPORTS & ANALYTICS + DRIVER SETTLEMENT LEDGER + CSV EXPORT
+# ============================================================================
+
+def _parse_iso_date(val):
+    if not val:
+        return None
+    try:
+        return datetime.date.fromisoformat(str(val).strip())
+    except ValueError:
+        return None
+
+
+def _build_filtered_reports_context(request):
+    start_date = _parse_iso_date(request.GET.get('startDate'))
+    end_date = _parse_iso_date(request.GET.get('endDate'))
+    source_filter = (request.GET.get('source') or 'all').strip().lower()
+
+    leads_qs = Lead.objects.all()
+    bookings_qs = Booking.objects.select_related('lead', 'driver').all().order_by('-lead__travel_date', '-created_at')
+
+    if start_date:
+        leads_qs = leads_qs.filter(travel_date__gte=start_date)
+        bookings_qs = bookings_qs.filter(lead__travel_date__gte=start_date)
+    if end_date:
+        leads_qs = leads_qs.filter(travel_date__lte=end_date)
+        bookings_qs = bookings_qs.filter(lead__travel_date__lte=end_date)
+    if source_filter and source_filter != 'all':
+        leads_qs = leads_qs.filter(source=source_filter)
+        bookings_qs = bookings_qs.filter(lead__source=source_filter)
+
+    return leads_qs, bookings_qs, start_date, end_date, source_filter
+
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def admin_reports_data(request):
     """
-    Aggregated reports for monthly bookings, completed trips, revenue, cancellation rate & driver performance
+    Aggregated reports for filtered bookings, completed trips, revenue, driver settlement ledger & source breakdown
     """
-    total_leads = Lead.objects.count()
-    total_bookings = Booking.objects.count()
-    completed_bookings = Booking.objects.filter(status='completed')
-    cancelled_bookings = Booking.objects.filter(status='cancelled')
+    leads_qs, bookings_qs, start_date, end_date, source_filter = _build_filtered_reports_context(request)
 
-    # Revenue from completed & active trips
-    all_active_fares = Booking.objects.filter(status__in=['confirmed', 'driver_assigned', 'in_progress', 'completed'])
-    total_revenue = sum(round(float(b.actual_fare or b.lead.estimated_fare or 0)) for b in all_active_fares)
+    total_leads = leads_qs.count()
+    total_bookings = bookings_qs.count()
+    completed_bookings = bookings_qs.filter(status='completed')
+    cancelled_bookings = bookings_qs.filter(status='cancelled')
 
-    cancellation_rate = 0.0
-    if total_bookings > 0:
-        cancellation_rate = round((cancelled_bookings.count() / total_bookings) * 100, 1)
+    active_bookings = list(bookings_qs.filter(status__in=['confirmed', 'driver_assigned', 'in_progress', 'completed']))
 
-    conversion_rate = 0.0
-    if total_leads > 0:
-        conversion_rate = round((all_active_fares.count() / total_leads) * 100, 1)
+    total_base = 0
+    total_allowance = 0
+    total_toll = 0
+    total_other = 0
+    total_revenue = 0
+    total_advance = 0
+    total_balance = 0
+    total_commission = 0
 
-    # Vehicle distribution
+    source_summary_map = {}
+
+    for b in active_bookings:
+        snap = get_booking_billing_snapshot(b)
+        comm = round_inr(getattr(b, 'partner_commission', 0) or 0)
+        total_base += snap['baseFare']
+        total_allowance += snap['driverAllowance']
+        total_toll += snap['tollCharges']
+        total_other += snap['otherCharges']
+        total_revenue += snap['actualFare']
+        total_advance += snap['advancePaid']
+        total_balance += snap['balanceAmount']
+        total_commission += comm
+
+        src = getattr(b.lead, 'source', 'website') or 'website'
+        if src not in source_summary_map:
+            source_summary_map[src] = {'source': src, 'count': 0, 'revenue': 0}
+        source_summary_map[src]['count'] += 1
+        source_summary_map[src]['revenue'] += snap['actualFare']
+
+    cancellation_rate = round((cancelled_bookings.count() / total_bookings) * 100, 1) if total_bookings > 0 else 0.0
+    conversion_rate = round((len(active_bookings) / total_leads) * 100, 1) if total_leads > 0 else 0.0
+
     vehicle_counts = {
-        'sedan': Booking.objects.filter(lead__vehicle_type__iexact='sedan').count(),
-        'muv': Booking.objects.filter(lead__vehicle_type__in=['muv', 'ertiga']).count(),
-        'innova': Booking.objects.filter(lead__vehicle_type__iexact='innova').count(),
-        'crysta': Booking.objects.filter(lead__vehicle_type__in=['crysta', 'luxury']).count(),
+        'sedan': bookings_qs.filter(lead__vehicle_type__iexact='sedan').count(),
+        'muv': bookings_qs.filter(lead__vehicle_type__in=['muv', 'ertiga', 'suv']).count(),
+        'innova': bookings_qs.filter(lead__vehicle_type__iexact='innova').count(),
+        'crysta': bookings_qs.filter(lead__vehicle_type__in=['crysta', 'luxury']).count(),
     }
 
-    # Top popular routes
     top_routes = []
-    leads_by_route = Lead.objects.values('pickup', 'drop').annotate(count=Count('id')).order_by('-count')[:5]
-    for r in leads_by_route:
+    for r in leads_qs.values('pickup', 'drop').annotate(count=Count('id')).order_by('-count')[:5]:
         top_routes.append({
-            'route': f"{r['pickup']} ➔ {r['drop']}",
-            'count': r['count']
+            'route': f"{r['pickup']} -> {r['drop']}",
+            'count': r['count'],
         })
 
-    # Driver performance list
+    # Driver Settlement Ledger (itemized Base + Bata + Toll + Other + Balance)
+    driver_ledger = []
     driver_stats = []
+    matched_booking_ids = set()
     try:
-        drivers = Driver.objects.all().order_by('-total_trips')
+        drivers = Driver.objects.all().order_by('-total_trips', 'name')
         for d in drivers:
-            driver_bookings = Booking.objects.filter(Q(driver=d) | Q(driver_phone=d.phone))
-            driver_rev = sum(round(float(b.actual_fare or 0)) for b in driver_bookings)
-            driver_stats.append({
+            clean_d_phone = ''.join(c for c in (d.phone or '') if c.isdigit())[-10:]
+            d_bookings = [
+                b for b in active_bookings
+                if (b.driver_id == d.id) or (clean_d_phone and (b.driver_phone or '').endswith(clean_d_phone))
+            ]
+            for b in d_bookings:
+                matched_booking_ids.add(b.id)
+
+            d_base = 0
+            d_allow = 0
+            d_toll = 0
+            d_other = 0
+            d_rev = 0
+            d_adv = 0
+            d_bal = 0
+            d_completed = 0
+            for b in d_bookings:
+                snap = get_booking_billing_snapshot(b)
+                d_base += snap['baseFare']
+                d_allow += snap['driverAllowance']
+                d_toll += snap['tollCharges']
+                d_other += snap['otherCharges']
+                d_rev += snap['actualFare']
+                d_adv += snap['advancePaid']
+                d_bal += snap['balanceAmount']
+                if b.status == 'completed':
+                    d_completed += 1
+
+            row = {
+                'driverId': d.id,
                 'name': d.name,
                 'phone': d.phone,
-                'trips': d.total_trips or driver_bookings.count(),
-                'rating': float(d.rating),
-                'revenue': driver_rev,
                 'status': d.status,
-            })
+                'rating': float(d.rating),
+                'trips': len(d_bookings),
+                'completedTrips': d_completed,
+                'baseFare': d_base,
+                'driverAllowance': d_allow,
+                'tollCharges': d_toll,
+                'otherCharges': d_other,
+                'driverExpenseTotal': d_allow + d_toll + d_other,
+                'revenue': d_rev,
+                'advancePaid': d_adv,
+                'balanceAmount': d_bal,
+            }
+            driver_ledger.append(row)
+            driver_stats.append(row)
+
+        # Include any assigned driver names/phones on bookings that don't have a Driver row
+        unmatched_by_key = {}
+        for b in active_bookings:
+            if b.id in matched_booking_ids:
+                continue
+            key_name = (b.driver_name or 'Unassigned').strip()
+            key_phone = (b.driver_phone or '').strip()
+            key = (key_name.lower(), key_phone)
+            if key not in unmatched_by_key:
+                unmatched_by_key[key] = {
+                    'driverId': None,
+                    'name': key_name,
+                    'phone': key_phone or '-',
+                    'status': 'external',
+                    'rating': 5.0,
+                    'trips': 0,
+                    'completedTrips': 0,
+                    'baseFare': 0,
+                    'driverAllowance': 0,
+                    'tollCharges': 0,
+                    'otherCharges': 0,
+                    'driverExpenseTotal': 0,
+                    'revenue': 0,
+                    'advancePaid': 0,
+                    'balanceAmount': 0,
+                }
+            snap = get_booking_billing_snapshot(b)
+            entry = unmatched_by_key[key]
+            entry['trips'] += 1
+            if b.status == 'completed':
+                entry['completedTrips'] += 1
+            entry['baseFare'] += snap['baseFare']
+            entry['driverAllowance'] += snap['driverAllowance']
+            entry['tollCharges'] += snap['tollCharges']
+            entry['otherCharges'] += snap['otherCharges']
+            entry['driverExpenseTotal'] += snap['driverAllowance'] + snap['tollCharges'] + snap['otherCharges']
+            entry['revenue'] += snap['actualFare']
+            entry['advancePaid'] += snap['advancePaid']
+            entry['balanceAmount'] += snap['balanceAmount']
+        driver_ledger.extend(unmatched_by_key.values())
     except Exception:
         pass
+
+    driver_ledger.sort(key=lambda item: (item['trips'], item['revenue']), reverse=True)
 
     return Response({
         'totalRevenue': total_revenue,
@@ -832,7 +1196,171 @@ def admin_reports_data(request):
         'vehicleDistribution': vehicle_counts,
         'topRoutes': top_routes,
         'driverStats': driver_stats,
+        'driverLedger': driver_ledger,
+        'financialTotals': {
+            'baseFare': total_base,
+            'driverAllowance': total_allowance,
+            'tollCharges': total_toll,
+            'otherCharges': total_other,
+            'revenue': total_revenue,
+            'advancePaid': total_advance,
+            'balanceAmount': total_balance,
+            'partnerCommission': total_commission,
+        },
+        'sourceBreakdown': sorted(source_summary_map.values(), key=lambda x: x['count'], reverse=True),
+        'appliedFilters': {
+            'startDate': str(start_date) if start_date else None,
+            'endDate': str(end_date) if end_date else None,
+            'source': source_filter,
+        },
     })
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def admin_reports_export(request):
+    """Export filtered Bookings Settlement or Driver Settlement Ledger as UTF-8 BOM CSV."""
+    report_type = (request.GET.get('type') or 'bookings').strip().lower()
+    _, bookings_qs, start_date, end_date, source_filter = _build_filtered_reports_context(request)
+
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    suffix = f"_{start_date or 'all'}_to_{end_date or 'all'}"
+    filename = (
+        f"pondy-driver-settlement{suffix}.csv"
+        if report_type == 'drivers'
+        else f"pondy-bookings-settlement{suffix}.csv"
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response.write('\ufeff')  # UTF-8 BOM for clean Excel opening with ₹ symbol
+
+    writer = csv.writer(response)
+
+    if report_type == 'drivers':
+        writer.writerow([
+            'Driver Name',
+            'Phone',
+            'Status',
+            'Total Trips',
+            'Completed Trips',
+            'Base Fare (INR)',
+            'Driver Allowance / Bata (INR)',
+            'Toll Charges (INR)',
+            'Other Charges (INR)',
+            'Driver Expense Total (Bata+Toll+Other)',
+            'Gross Trip Revenue (INR)',
+            'Advance Collected (INR)',
+            'Cash / UPI Balance Due (INR)',
+        ])
+        active_bookings = list(bookings_qs.filter(status__in=['confirmed', 'driver_assigned', 'in_progress', 'completed']))
+        grouped = {}
+        for b in active_bookings:
+            name = (b.driver.name if b.driver else b.driver_name) or 'Unassigned'
+            phone = (b.driver.phone if b.driver else b.driver_phone) or '-'
+            drv_status = b.driver.status if b.driver else 'unlinked'
+            key = (name.strip().lower(), phone.strip())
+            if key not in grouped:
+                grouped[key] = {
+                    'name': name,
+                    'phone': phone,
+                    'status': drv_status,
+                    'trips': 0,
+                    'completed': 0,
+                    'base': 0,
+                    'allow': 0,
+                    'toll': 0,
+                    'other': 0,
+                    'rev': 0,
+                    'adv': 0,
+                    'bal': 0,
+                }
+            snap = get_booking_billing_snapshot(b)
+            g = grouped[key]
+            g['trips'] += 1
+            if b.status == 'completed':
+                g['completed'] += 1
+            g['base'] += snap['baseFare']
+            g['allow'] += snap['driverAllowance']
+            g['toll'] += snap['tollCharges']
+            g['other'] += snap['otherCharges']
+            g['rev'] += snap['actualFare']
+            g['adv'] += snap['advancePaid']
+            g['bal'] += snap['balanceAmount']
+
+        for g in sorted(grouped.values(), key=lambda x: x['trips'], reverse=True):
+            writer.writerow([
+                g['name'],
+                g['phone'],
+                g['status'],
+                g['trips'],
+                g['completed'],
+                g['base'],
+                g['allow'],
+                g['toll'],
+                g['other'],
+                g['allow'] + g['toll'] + g['other'],
+                g['rev'],
+                g['adv'],
+                g['bal'],
+            ])
+        return response
+
+    # Default: itemized bookings settlement export
+    writer.writerow([
+        'Booking ID',
+        'Source Platform',
+        'Partner Ref ID',
+        'Travel Date',
+        'Pickup Time',
+        'Status',
+        'Customer Name',
+        'Customer Phone',
+        'Pickup',
+        'Drop',
+        'Trip Type',
+        'Vehicle Category',
+        'Cab Number',
+        'Driver Name',
+        'Driver Phone',
+        'Base Fare (INR)',
+        'Driver Allowance / Bata (INR)',
+        'Toll Charges (INR)',
+        'Other Charges (INR)',
+        'Other Charges Note',
+        'Gross Fare (INR)',
+        'Advance Paid (INR)',
+        'Balance Due (INR)',
+        'Partner Commission (INR)',
+    ])
+    for b in bookings_qs:
+        snap = get_booking_billing_snapshot(b)
+        writer.writerow([
+            b.booking_id,
+            getattr(b.lead, 'source', 'website') or 'website',
+            getattr(b.lead, 'external_booking_ref', '') or '',
+            str(b.lead.travel_date),
+            str(b.lead.preferred_time),
+            b.status,
+            b.lead.customer_name,
+            b.lead.customer_phone,
+            b.lead.pickup,
+            b.lead.drop,
+            b.lead.trip_type,
+            b.lead.vehicle_type,
+            b.vehicle_number or '',
+            b.driver_name or (b.driver.name if b.driver else ''),
+            b.driver_phone or (b.driver.phone if b.driver else ''),
+            snap['baseFare'],
+            snap['driverAllowance'],
+            snap['tollCharges'],
+            snap['otherCharges'],
+            snap['otherChargesNote'] or '',
+            snap['actualFare'],
+            snap['advancePaid'],
+            snap['balanceAmount'],
+            round_inr(getattr(b, 'partner_commission', 0) or 0),
+        ])
+    return response
 
 
 @api_view(['GET', 'PATCH'])
