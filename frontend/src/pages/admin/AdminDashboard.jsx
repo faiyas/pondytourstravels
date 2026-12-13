@@ -1219,7 +1219,7 @@ Have a pleasant and safe journey with us!
         <div className="container mx-auto px-3 sm:px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2.5 sm:gap-3">
             <img
-              src="/images/logo/light.png"
+              src="/images/logo/light.png?v=2"
               alt="Pondy Tours Logo"
               className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover shadow-sm shrink-0"
             />

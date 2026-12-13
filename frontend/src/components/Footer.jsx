@@ -55,7 +55,7 @@ export default function Footer() {
               title="Pondy Tours & Travels"
             >
               <img
-                src="/images/logo/light.png"
+                src="/images/logo/light.png?v=2"
                 alt="Pondy Tours Logo"
                 className="w-11 h-11 rounded-full object-cover shadow-sm active:scale-95 transition-transform"
                 onError={(e) => {

@@ -72,7 +72,7 @@ export default function Navbar() {
             className="flex items-center gap-2 md:gap-3 text-left focus:outline-none group"
           >
             <img
-              src={theme === "dark" ? "/images/logo/dark.png" : "/images/logo/light.png"}
+              src={theme === "dark" ? "/images/logo/dark.png?v=2" : "/images/logo/light.png?v=2"}
               alt="Pondy Tours Logo"
               className="w-11 h-11 md:w-12 md:h-12 rounded-full object-cover shadow-sm group-hover:scale-105 transition-transform"
               onError={(e) => {

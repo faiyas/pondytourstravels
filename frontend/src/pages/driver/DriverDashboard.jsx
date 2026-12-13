@@ -284,7 +284,7 @@ export default function DriverDashboard() {
         <div className="container mx-auto px-4 py-3 flex items-center justify-between max-w-4xl">
           <div className="flex items-center gap-2.5">
             <img
-              src="/images/logo/light.png"
+              src="/images/logo/light.png?v=2"
               alt="Pondy Tours Logo"
               className="w-9 h-9 rounded-full object-cover shadow-sm shrink-0"
             />
