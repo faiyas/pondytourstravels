@@ -901,6 +901,19 @@ export async function resetAdminCustomerPassword(customerId, newPassword) {
   }
 }
 
+export async function adminActAsDriver(payload = {}) {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/act-as-driver/`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
 
 
 

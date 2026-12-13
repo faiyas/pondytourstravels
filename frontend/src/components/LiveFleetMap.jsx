@@ -200,6 +200,8 @@ export function AdminLiveFleetMapTab() {
                 </p>
                 <p className="text-xs text-muted-foreground font-semibold">
                   Speed: {selectedDriver.speedKmh ?? 0} km/h • Last GPS: {formatAgo(selectedDriver.secondsAgo)}
+                  {selectedDriver.accuracyMeters != null ? ` • Accuracy ±${selectedDriver.accuracyMeters}m` : ""}
+                  {selectedDriver.isStale ? " • Stale (>5m)" : ""}
                 </p>
                 {selectedDriver.activeTrip && (
                   <p className="text-xs font-black text-primary mt-0.5">

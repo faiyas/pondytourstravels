@@ -32,6 +32,7 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
   bool _loading = true;
   bool _submitting = false;
   bool _savingProfile = false;
+  bool _kycAiConsent = true;
   String _status = 'pending';
   String _aiStatus = 'not_run';
   String? _reviewNotes;
@@ -89,6 +90,7 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
         _status = (d['status'] ?? 'pending').toString();
         _aiStatus = (d['aiVerificationStatus'] ?? 'not_run').toString();
         _reviewNotes = d['adminReviewNotes']?.toString();
+        if (d['kycAiConsent'] is bool) _kycAiConsent = d['kycAiConsent'] as bool;
         final files = d['kycFiles'];
         if (files is Map) {
           for (final k in _kycFiles.keys) {
@@ -196,6 +198,7 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
           'insuranceExpiry': _insExpiryCtrl.text.trim(),
         if (_fitExpiryCtrl.text.trim().isNotEmpty)
           'fitnessExpiry': _fitExpiryCtrl.text.trim(),
+        'kycAiConsent': _kycAiConsent,
         'kycFiles': _kycFiles,
       });
       if (!mounted) return;
@@ -351,7 +354,17 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
               ),
             );
           }),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _kycAiConsent,
+            title: const Text(
+              'I consent to automated KYC & vehicle document verification (NVIDIA Vision AI) and Admin review. Aadhaar numbers are masked after storage.',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+            onChanged: (v) => setState(() => _kycAiConsent = v ?? true),
+          ),
+          const SizedBox(height: 8),
           FilledButton.icon(
             onPressed: _submitting ? null : _submit,
             icon: const Icon(Icons.verified_user_outlined),

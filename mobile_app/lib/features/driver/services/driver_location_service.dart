@@ -7,6 +7,7 @@ class DriverLocationState {
   final bool isTracking;
   final double? latitude;
   final double? longitude;
+  final double? accuracyMeters;
   final DateTime? lastPingAt;
   final String? error;
 
@@ -14,6 +15,7 @@ class DriverLocationState {
     this.isTracking = false,
     this.latitude,
     this.longitude,
+    this.accuracyMeters,
     this.lastPingAt,
     this.error,
   });
@@ -22,6 +24,7 @@ class DriverLocationState {
     bool? isTracking,
     double? latitude,
     double? longitude,
+    double? accuracyMeters,
     DateTime? lastPingAt,
     String? error,
   }) {
@@ -29,6 +32,7 @@ class DriverLocationState {
       isTracking: isTracking ?? this.isTracking,
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
+      accuracyMeters: accuracyMeters ?? this.accuracyMeters,
       lastPingAt: lastPingAt ?? this.lastPingAt,
       error: error,
     );
@@ -91,17 +95,19 @@ class DriverLocationNotifier extends Notifier<DriverLocationState> {
         longitude: pos.longitude,
         heading: pos.heading,
         speedKmh: (pos.speed * 3.6).clamp(0, 200),
+        accuracyMeters: pos.accuracy,
         isOnline: true,
       );
       state = state.copyWith(
         isTracking: true,
         latitude: pos.latitude,
         longitude: pos.longitude,
+        accuracyMeters: pos.accuracy,
         lastPingAt: DateTime.now(),
-        error: null,
+        error: pos.accuracy > 150 ? 'Low GPS signal (±${pos.accuracy.round()}m)' : null,
       );
     } catch (e) {
-      state = state.copyWith(error: 'GPS ping paused: $e');
+      state = state.copyWith(error: 'Retrying GPS ping (network/GPS unavailable)');
     }
   }
 

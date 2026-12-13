@@ -13,12 +13,24 @@ export default function WhatsAppFloat() {
 
   return (
     <div>
-      {/* Floating Call Button (Left Side) - Small (w-11 h-11) for mobile comfort */}
+      {/* Floating Support Desk Call Button (+91 90252 32453) */}
+      <a
+        href="tel:+919025232453"
+        onClick={handleCallClick}
+        className="fixed left-4 bottom-20 z-40 w-10 h-10 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-premium flex items-center justify-center transition-all hover:scale-110 focus:outline-none border border-indigo-400/30"
+        aria-label="Call 24/7 Dispatch Support (+91 90252 32453)"
+        title="24/7 Dispatch Support: +91 90252 32453"
+      >
+        <Phone className="w-4 h-4 text-white" />
+      </a>
+
+      {/* Floating Primary Call Button (Left Side) - Small (w-11 h-11) for mobile comfort */}
       <a
         href="tel:+916374070342"
         onClick={handleCallClick}
         className="fixed left-4 bottom-6 z-40 w-11 h-11 rounded-full bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 text-white shadow-premium flex items-center justify-center transition-all hover:scale-110 focus:outline-none border border-blue-600/30 scale-on-hover float-animation"
-        aria-label="Call Pondy Tours & Travels"
+        aria-label="Call Pondy Tours & Travels (+91 63740 70342)"
+        title="Booking Helpline: +91 63740 70342"
       >
         <Phone className="w-5 h-5 text-white" />
       </a>

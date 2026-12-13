@@ -7,6 +7,7 @@ from rest_framework.authtoken.models import Token
 from django.contrib.auth import authenticate
 from django.contrib.auth.hashers import make_password
 from django.utils import timezone
+from django.db import transaction, connection
 from django.db.models import Q, Count
 from django.http import HttpResponse
 import csv
@@ -17,6 +18,7 @@ from leads.models import Lead
 from bookings.models import Booking, Driver, Vehicle, Customer
 from bookings.driver_auth_api import serialize_driver_kyc_meta, clean_phone, _build_driver_auth_payload
 from bookings.nvidia_ai_verifier import verify_driver_vehicle_with_nvidia, get_nvidia_config
+from bookings.notifications_service import emit_booking_notification, mask_aadhaar
 from bookings.billing_utils import (
     split_initial_fare_and_allowance,
     get_booking_billing_snapshot,
@@ -155,7 +157,7 @@ def admin_login(request):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_stats(request):
     """
     Returns KPI metrics for the admin dashboard.
@@ -205,7 +207,7 @@ def admin_stats(request):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_leads_list(request):
     """
     List customer enquiries with search & status filters
@@ -264,7 +266,7 @@ def admin_leads_list(request):
 
 @api_view(['PATCH'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_lead_update(request, pk):
     """
     Update status of an enquiry (e.g. contacted, quotation_sent, converted, lost)
@@ -283,48 +285,65 @@ def admin_lead_update(request, pk):
 
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_lead_convert(request, pk):
     """
-    Converts an enquiry into a confirmed booking without duplicating customer details
+    Converts an enquiry into a confirmed booking atomically without duplicating customer details.
     """
-    try:
-        lead = Lead.objects.get(pk=pk)
-    except Lead.DoesNotExist:
-        return Response({'success': False, 'error': 'Lead enquiry not found'}, status=status.HTTP_404_NOT_FOUND)
+    actor = f"admin:{request.user.username}"
+    with transaction.atomic():
+        try:
+            lead = Lead.objects.select_for_update().get(pk=pk)
+        except Lead.DoesNotExist:
+            return Response({'success': False, 'error': 'Lead enquiry not found'}, status=status.HTTP_404_NOT_FOUND)
 
-    lead.status = 'converted'
-    lead.save()
+        lead.status = 'converted'
+        lead.save(update_fields=['status'])
 
-    booking = getattr(lead, 'booking', None)
-    if not booking:
-        booking_id = f"PTB-{lead.id + 1000}"
-        base_fare, allowance = split_initial_fare_and_allowance(lead.estimated_fare, lead.vehicle_type)
-        booking = Booking.objects.create(
-            booking_id=booking_id,
-            lead=lead,
-            status='confirmed',
-            base_fare=base_fare,
-            driver_allowance=allowance,
-            actual_fare=base_fare + allowance,
-            advance_paid=0.0,
-            balance_amount=base_fare + allowance,
-            status_history=[{
+        booking = Booking.objects.select_for_update().filter(lead=lead).first()
+        if not booking:
+            booking_id = f"PTB-{lead.id + 1000}"
+            base_fare, allowance = split_initial_fare_and_allowance(lead.estimated_fare, lead.vehicle_type)
+            booking = Booking.objects.create(
+                booking_id=booking_id,
+                lead=lead,
+                status='confirmed',
+                base_fare=base_fare,
+                driver_allowance=allowance,
+                actual_fare=base_fare + allowance,
+                advance_paid=0.0,
+                balance_amount=base_fare + allowance,
+                status_history=[{
+                    'status': 'confirmed',
+                    'actor': actor,
+                    'timestamp': timezone.now().isoformat(),
+                    'note': 'Converted from enquiry to confirmed booking by Admin',
+                }]
+            )
+        elif booking.status in ('completed', 'cancelled'):
+            return Response({
+                'success': True,
+                'bookingId': booking.booking_id,
+                'bookingDbId': booking.id,
+                'leadId': lead.id,
+                'message': f'Booking {booking.booking_id} is already {booking.status}.',
+            })
+        elif booking.status != 'confirmed':
+            prev_st = booking.status
+            booking.status = 'confirmed'
+            history = booking.status_history or []
+            history.append({
+                'from': prev_st,
+                'to': 'confirmed',
                 'status': 'confirmed',
+                'actor': actor,
                 'timestamp': timezone.now().isoformat(),
-                'note': 'Converted from enquiry to confirmed booking by Admin',
-            }]
-        )
-    else:
-        booking.status = 'confirmed'
-        history = booking.status_history or []
-        history.append({
-            'status': 'confirmed',
-            'timestamp': timezone.now().isoformat(),
-            'note': 'Confirmed via Lead Conversion',
-        })
-        booking.status_history = history
-        booking.save()
+                'note': 'Confirmed via Lead Conversion',
+            })
+            booking.status_history = history
+            booking.save()
+
+    emit_booking_notification('booking_confirmed', booking=booking, actor=actor)
 
     return Response({
         'success': True,
@@ -336,7 +355,7 @@ def admin_lead_convert(request, pk):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_bookings_list(request):
     """
     List all confirmed bookings with dispatch details
@@ -396,135 +415,168 @@ def admin_bookings_list(request):
 
 @api_view(['PATCH'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_booking_update(request, pk):
     """
-    Update booking dispatch details (assign driver, update status, record payments, prevent overlapping assignments)
+    Update booking dispatch details atomically (assign driver, update status, record payments).
+    Rejects edits to already-completed or cancelled bookings.
     """
-    try:
-        booking = Booking.objects.get(pk=pk)
-    except Booking.DoesNotExist:
-        return Response({'success': False, 'error': 'Booking not found'}, status=status.HTTP_404_NOT_FOUND)
-
     data = request.data
     force = data.get('force', False)
     target_driver_phone = data.get('driverPhone')
     target_driver_name = data.get('driverName')
+    actor = f"admin:{request.user.username}"
 
-    # Overlapping driver assignment check
-    if not force and target_driver_phone and str(target_driver_phone).strip():
-        travel_date = booking.lead.travel_date
-        clean_target = ''.join(c for c in str(target_driver_phone) if c.isdigit())[-10:]
-        if len(clean_target) == 10:
-            active_same_day = Booking.objects.filter(
-                lead__travel_date=travel_date,
-                status__in=['driver_assigned', 'in_progress', 'confirmed']
-            ).exclude(pk=booking.pk)
+    with transaction.atomic():
+        try:
+            booking = Booking.objects.select_for_update().select_related('lead').get(pk=pk)
+        except Booking.DoesNotExist:
+            return Response({'success': False, 'error': 'Booking not found'}, status=status.HTTP_404_NOT_FOUND)
 
-            for cb in active_same_day:
-                if cb.driver_phone:
-                    clean_cb = ''.join(c for c in str(cb.driver_phone) if c.isdigit())[-10:]
-                    if clean_cb == clean_target:
+        if booking.status in ('completed', 'cancelled'):
+            return Response({
+                'success': False,
+                'error': f'Booking {booking.booking_id} is {booking.status} and locked. Closed trips cannot be modified.',
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Overlapping driver assignment check
+        if not force and target_driver_phone and str(target_driver_phone).strip():
+            travel_date = booking.lead.travel_date
+            clean_target = ''.join(c for c in str(target_driver_phone) if c.isdigit())[-10:]
+            if len(clean_target) == 10:
+                active_same_day = Booking.objects.filter(
+                    lead__travel_date=travel_date,
+                    status__in=['driver_assigned', 'in_progress', 'confirmed']
+                ).exclude(pk=booking.pk)
+
+                for cb in active_same_day:
+                    if cb.driver_phone:
+                        clean_cb = ''.join(c for c in str(cb.driver_phone) if c.isdigit())[-10:]
+                        if clean_cb == clean_target:
+                            return Response({
+                                'success': False,
+                                'hasConflict': True,
+                                'conflictType': 'driver',
+                                'conflictBookingId': cb.booking_id,
+                                'conflictMessage': f"Driver {target_driver_name or target_driver_phone} already has an active journey ({cb.booking_id} for {cb.lead.customer_name}) on {travel_date}. Do you want to proceed with overlapping assignment?",
+                            }, status=status.HTTP_409_CONFLICT)
+
+        prev_driver_phone = (booking.driver_phone or '').strip()
+        prev_driver_name = (booking.driver_name or '').strip()
+
+        # Status transition & audit history
+        if 'status' in data:
+            new_status = data['status']
+            if new_status != booking.status:
+                history = getattr(booking, 'status_history', []) or []
+                history.append({
+                    'from': booking.status,
+                    'to': new_status,
+                    'actor': actor,
+                    'timestamp': timezone.now().isoformat(),
+                    'note': data.get('cancellationReason') or data.get('adminNotes') or f"Status changed from {booking.status} to {new_status}",
+                })
+                booking.status_history = history
+                booking.status = new_status
+                if new_status == 'in_progress' and not booking.started_at:
+                    booking.started_at = timezone.now()
+                elif new_status == 'completed' and not booking.completed_at:
+                    booking.completed_at = timezone.now()
+
+        if 'cancellationReason' in data:
+            booking.cancellation_reason = data['cancellationReason']
+
+        if 'driverName' in data:
+            booking.driver_name = data['driverName']
+        if 'driverPhone' in data:
+            booking.driver_phone = data['driverPhone']
+            clean_drv_phone = ''.join(c for c in str(data['driverPhone'] or '') if c.isdigit())[-10:]
+            if len(clean_drv_phone) == 10:
+                matched_drv = Driver.objects.filter(phone__endswith=clean_drv_phone).first()
+                if matched_drv:
+                    booking.driver = matched_drv
+            if prev_driver_phone and str(data['driverPhone'] or '').strip() != prev_driver_phone:
+                history = getattr(booking, 'status_history', []) or []
+                history.append({
+                    'action': 'driver_reassigned',
+                    'actor': actor,
+                    'timestamp': timezone.now().isoformat(),
+                    'note': f"Reassigned from {prev_driver_name or prev_driver_phone} to {booking.driver_name or booking.driver_phone}",
+                })
+                booking.status_history = history
+        if 'vehicleNumber' in data:
+            target_reg = str(data['vehicleNumber'] or '').strip().upper()
+            if not force and target_reg:
+                matched_vehicle = Vehicle.objects.filter(registration_number__iexact=target_reg).first()
+                if matched_vehicle:
+                    compliance = compute_vehicle_compliance(matched_vehicle)
+                    if compliance['complianceStatus'] == 'expired':
+                        expired_docs = ", ".join(
+                            a['doc'] for a in compliance['alerts'] if a['severity'] == 'expired'
+                        )
                         return Response({
                             'success': False,
                             'hasConflict': True,
-                            'conflictType': 'driver',
-                            'conflictBookingId': cb.booking_id,
-                            'conflictMessage': f"Driver {target_driver_name or target_driver_phone} already has an active journey ({cb.booking_id} for {cb.lead.customer_name}) on {travel_date}. Do you want to proceed with overlapping assignment?",
+                            'conflictType': 'vehicle_expired',
+                            'conflictMessage': (
+                                f"Vehicle {matched_vehicle.registration_number} ({matched_vehicle.model_name}) "
+                                f"has EXPIRED compliance documents ({expired_docs}). Assign anyway?"
+                            ),
                         }, status=status.HTTP_409_CONFLICT)
+            booking.vehicle_number = target_reg if target_reg else data['vehicleNumber']
 
-    # Status transition & audit history
-    if 'status' in data:
-        new_status = data['status']
-        if new_status != booking.status:
-            history = getattr(booking, 'status_history', []) or []
-            history.append({
-                'from': booking.status,
-                'to': new_status,
-                'timestamp': timezone.now().isoformat(),
-                'note': data.get('cancellationReason') or data.get('adminNotes') or f"Status changed from {booking.status} to {new_status}",
-            })
-            booking.status_history = history
-            booking.status = new_status
+        if 'partnerCommission' in data and data['partnerCommission'] is not None:
+            booking.partner_commission = round_inr(data['partnerCommission'])
 
-    if 'cancellationReason' in data:
-        booking.cancellation_reason = data['cancellationReason']
+        lead_changed = False
+        if 'source' in data and data['source']:
+            booking.lead.source = data['source']
+            lead_changed = True
+        if 'externalBookingRef' in data:
+            booking.lead.external_booking_ref = data['externalBookingRef'] or None
+            lead_changed = True
+        if lead_changed:
+            booking.lead.save()
 
-    if 'driverName' in data:
-        booking.driver_name = data['driverName']
-    if 'driverPhone' in data:
-        booking.driver_phone = data['driverPhone']
-        clean_drv_phone = ''.join(c for c in str(data['driverPhone'] or '') if c.isdigit())[-10:]
-        if len(clean_drv_phone) == 10:
-            matched_drv = Driver.objects.filter(phone__endswith=clean_drv_phone).first()
-            if matched_drv:
-                booking.driver = matched_drv
-    if 'vehicleNumber' in data:
-        target_reg = str(data['vehicleNumber'] or '').strip().upper()
-        if not force and target_reg:
-            matched_vehicle = Vehicle.objects.filter(registration_number__iexact=target_reg).first()
-            if matched_vehicle:
-                compliance = compute_vehicle_compliance(matched_vehicle)
-                if compliance['complianceStatus'] == 'expired':
-                    expired_docs = ", ".join(
-                        a['doc'] for a in compliance['alerts'] if a['severity'] == 'expired'
-                    )
-                    return Response({
-                        'success': False,
-                        'hasConflict': True,
-                        'conflictType': 'vehicle_expired',
-                        'conflictMessage': (
-                            f"Vehicle {matched_vehicle.registration_number} ({matched_vehicle.model_name}) "
-                            f"has EXPIRED compliance documents ({expired_docs}). Assign anyway?"
-                        ),
-                    }, status=status.HTTP_409_CONFLICT)
-        booking.vehicle_number = target_reg if target_reg else data['vehicleNumber']
-
-    if 'partnerCommission' in data and data['partnerCommission'] is not None:
-        booking.partner_commission = round_inr(data['partnerCommission'])
-
-    lead_changed = False
-    if 'source' in data and data['source']:
-        booking.lead.source = data['source']
-        lead_changed = True
-    if 'externalBookingRef' in data:
-        booking.lead.external_booking_ref = data['externalBookingRef'] or None
-        lead_changed = True
-    if lead_changed:
-        booking.lead.save()
-
-    # Itemized trip billing update (baseFare + driverAllowance + tollCharges + otherCharges)
-    has_itemized = any(
-        k in data for k in ('baseFare', 'driverAllowance', 'tollCharges', 'otherCharges', 'otherChargesNote')
-    )
-    if has_itemized:
-        apply_booking_billing_update(
-            booking,
-            base_fare=data.get('baseFare'),
-            driver_allowance=data.get('driverAllowance'),
-            toll_charges=data.get('tollCharges'),
-            other_charges=data.get('otherCharges'),
-            other_charges_note=data.get('otherChargesNote'),
-            advance_paid=data.get('advancePaid'),
-            override_balance=data.get('balanceAmount'),
+        # Itemized trip billing update (baseFare + driverAllowance + tollCharges + otherCharges)
+        has_itemized = any(
+            k in data for k in ('baseFare', 'driverAllowance', 'tollCharges', 'otherCharges', 'otherChargesNote')
         )
-    else:
-        if 'actualFare' in data and data['actualFare'] is not None:
-            booking.actual_fare = round_inr(data['actualFare'])
-        if 'advancePaid' in data and data['advancePaid'] is not None:
-            booking.advance_paid = round_inr(data['advancePaid'])
-        if 'balanceAmount' in data and data['balanceAmount'] is not None:
-            booking.balance_amount = round_inr(data['balanceAmount'])
+        if has_itemized:
+            apply_booking_billing_update(
+                booking,
+                base_fare=data.get('baseFare'),
+                driver_allowance=data.get('driverAllowance'),
+                toll_charges=data.get('tollCharges'),
+                other_charges=data.get('otherCharges'),
+                other_charges_note=data.get('otherChargesNote'),
+                advance_paid=data.get('advancePaid'),
+                override_balance=data.get('balanceAmount'),
+            )
+        else:
+            if 'actualFare' in data and data['actualFare'] is not None:
+                booking.actual_fare = round_inr(data['actualFare'])
+            if 'advancePaid' in data and data['advancePaid'] is not None:
+                booking.advance_paid = round_inr(data['advancePaid'])
+            if 'balanceAmount' in data and data['balanceAmount'] is not None:
+                booking.balance_amount = round_inr(data['balanceAmount'])
 
-    if 'adminNotes' in data:
-        booking.admin_notes = data['adminNotes']
+        if 'adminNotes' in data:
+            booking.admin_notes = data['adminNotes']
 
-    booking.save()
+        booking.save()
+
+    emit_booking_notification(
+        f"booking_{booking.status}",
+        booking=booking,
+        driver=booking.driver,
+        actor=actor,
+    )
     return Response({'success': True, 'bookingId': booking.booking_id})
 
 @api_view(['GET', 'PUT'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_pricing_manage(request):
     """
     Get or update vehicle pricing rules live from the React Admin Dashboard
@@ -579,7 +631,7 @@ def admin_pricing_manage(request):
 
 @api_view(['GET', 'POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_drivers_manage(request):
     """
     List registered drivers or register a new driver
@@ -610,7 +662,9 @@ def admin_drivers_manage(request):
                     'phone': d.phone,
                     'licenseNumber': d.license_number,
                     'licenseExpiry': str(d.license_expiry) if d.license_expiry else None,
-                    'aadhaarNumber': d.aadhaar_number,
+                    'aadhaarNumber': mask_aadhaar(d.aadhaar_number),
+                    'hasAadhaar': bool(d.aadhaar_number),
+                    'kycAiConsent': bool(getattr(d, 'kyc_ai_consent', False)),
                     'address': d.address,
                     'city': d.city,
                     'emergencyContact': d.emergency_contact,
@@ -686,7 +740,7 @@ def admin_drivers_manage(request):
 
 @api_view(['PATCH', 'DELETE'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_driver_detail(request, pk):
     """
     Update driver details, password/PIN, approval status, or delete driver
@@ -767,7 +821,7 @@ def admin_driver_detail(request, pk):
 
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_driver_ai_verify(request, pk):
     """
     Trigger NVIDIA NIM AI Vision verification across a driver's uploaded vehicle photos and KYC documents.
@@ -794,7 +848,7 @@ def admin_driver_ai_verify(request, pk):
 
 @api_view(['GET', 'POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_vehicles_manage(request):
     """
     List fleet vehicles or add a new vehicle
@@ -885,7 +939,7 @@ def admin_vehicles_manage(request):
 
 @api_view(['PATCH', 'DELETE'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_vehicle_detail(request, pk):
     """
     Update status, driver assignment, or delete vehicle
@@ -931,7 +985,7 @@ def admin_vehicle_detail(request, pk):
 
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_bookings_parse_text(request):
     """Parse pasted MakeMyTrip / Goibibo / B2B SMS or WhatsApp dispatch text into structured booking fields."""
     raw_text = (request.data.get('text') or '').strip()
@@ -943,7 +997,7 @@ def admin_bookings_parse_text(request):
 
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_bookings_import(request):
     """Create one or many Lead + Booking records from partner portals, manual dispatch, or CSV upload."""
     payload = request.data
@@ -1099,7 +1153,7 @@ def _build_filtered_reports_context(request):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_reports_data(request):
     """
     Aggregated reports for filtered bookings, completed trips, revenue, driver settlement ledger & source breakdown
@@ -1292,7 +1346,7 @@ def admin_reports_data(request):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_reports_export(request):
     """Export filtered Bookings Settlement or Driver Settlement Ledger as UTF-8 BOM CSV."""
     report_type = (request.GET.get('type') or 'bookings').strip().lower()
@@ -1439,7 +1493,7 @@ def admin_reports_export(request):
 
 @api_view(['GET', 'PATCH'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_settings_manage(request):
     """
     Get or update Admin settings, including NVIDIA NIM AI Vision API key and model.
@@ -1497,7 +1551,7 @@ def admin_settings_manage(request):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_drivers_locations(request):
     """
     Live GPS locations for all registered drivers (plus active trip info) for Admin Live Fleet Map.
@@ -1555,8 +1609,10 @@ def admin_drivers_locations(request):
             'longitude': float(d.last_longitude) if has_coords else None,
             'heading': float(d.last_heading or 0.0),
             'speedKmh': round(float(d.last_speed_kmh or 0.0), 1),
+            'accuracyMeters': round(float(d.last_accuracy_meters), 1) if getattr(d, 'last_accuracy_meters', None) is not None else None,
             'isOnline': bool(d.is_online),
             'liveState': live_state,
+            'isStale': bool(seconds_ago is None or seconds_ago > 300),
             'secondsAgo': seconds_ago,
             'lastLocationAt': d.last_location_at.isoformat() if d.last_location_at else None,
             'activeTrip': active_trip,
@@ -1571,7 +1627,7 @@ def admin_drivers_locations(request):
 
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_act_as_driver(request):
     """
     Create or retrieve an auto-approved Driver profile linked to this Admin user for Owner-Driver mode.
@@ -1623,7 +1679,7 @@ def admin_act_as_driver(request):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_customers_manage(request):
     """List registered customers so Admin/Support can assist with password resets or account lookups."""
     search = (request.GET.get('search') or '').strip()
@@ -1645,7 +1701,7 @@ def admin_customers_manage(request):
 
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminUser])
 def admin_customer_reset_password(request, pk):
     """Allow Admin/Support to set a new password when a customer requests reset over phone/WhatsApp."""
     customer = Customer.objects.filter(pk=pk).first()
@@ -1657,7 +1713,27 @@ def admin_customer_reset_password(request, pk):
     customer.password_hash = make_password(new_pwd)
     customer.session_token = secrets.token_hex(24)
     customer.save(update_fields=['password_hash', 'session_token'])
+    emit_booking_notification('customer_password_reset', actor=f"admin:{request.user.username}", extra={'customerId': customer.id})
     return Response({'success': True, 'message': f'Password updated for {customer.name} ({customer.phone}).'})
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def system_health_check(request):
+    """Lightweight database & backend health endpoint for monitoring."""
+    db_ok = True
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception:
+        db_ok = False
+    http_status = status.HTTP_200_OK if db_ok else status.HTTP_503_SERVICE_UNAVAILABLE
+    return Response({
+        'status': 'ok' if db_ok else 'degraded',
+        'database': 'connected' if db_ok else 'error',
+        'serverTime': timezone.now().isoformat(),
+    }, status=http_status)
 
 
 

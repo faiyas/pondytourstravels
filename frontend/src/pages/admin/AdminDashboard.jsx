@@ -31,6 +31,8 @@ import {
   importPartnerBookings,
   fetchAdminCustomers,
   resetAdminCustomerPassword,
+  adminActAsDriver,
+  setDriverSession,
 } from "../../api";
 import { toast } from "sonner";
 import { AdminLiveFleetMapTab } from "../../components/LiveFleetMap";
@@ -1242,6 +1244,20 @@ Have a pleasant and safe journey with us!
     return true;
   });
 
+  const handleEnterDriveMode = async () => {
+    const res = await adminActAsDriver({
+      name: currentUser?.username ? `${currentUser.username} (Owner)` : "Owner Driver",
+      phone: "9025232453",
+    });
+    if (res?.success && res.driverToken && res.driver) {
+      setDriverSession(res.driverToken, res.driver);
+      toast.success("Switched to Owner-Driver Mode");
+      navigate("/driver");
+    } else {
+      toast.error(res?.error || "Could not switch to Drive Mode");
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background flex flex-col text-foreground font-sans antialiased">
       {/* Top Navbar - Sticky & Clean */}
@@ -1267,6 +1283,15 @@ Have a pleasant and safe journey with us!
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={handleEnterDriveMode}
+              className="inline-flex items-center gap-1.5 text-xs font-black bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 px-3 py-1.5 rounded-lg border border-indigo-500/25 transition-colors"
+              title="Switch into Owner-Driver Mode without logging out"
+            >
+              <Car className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Drive Mode</span>
+            </button>
             <Link
               to="/"
               target="_blank"

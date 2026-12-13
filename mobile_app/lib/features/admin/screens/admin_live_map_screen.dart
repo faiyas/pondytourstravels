@@ -107,7 +107,9 @@ class _AdminLiveMapScreenState extends ConsumerState<AdminLiveMapScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              'Last GPS Update: ${_formatAgo(d['secondsAgo'])} • Speed: ${d['speedKmh'] ?? 0} km/h',
+              'Last GPS Update: ${_formatAgo(d['secondsAgo'])} • Speed: ${d['speedKmh'] ?? 0} km/h'
+              '${d['accuracyMeters'] != null ? ' • Accuracy ±${d['accuracyMeters']}m' : ''}'
+              '${d['isStale'] == true ? ' (Stale)' : ''}',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
             if (trip != null) ...[

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum AppRole { customer, driver, admin }
@@ -44,6 +45,42 @@ class SessionNotifier extends Notifier<AuthSession> {
   static const _kLinkedDriverTokenKey = 'pondy_app_linked_drv_token';
   static const _kLinkedDriverUserKey = 'pondy_app_linked_drv_user';
 
+  static const _secure = FlutterSecureStorage();
+
+  Future<String?> _readSecret(SharedPreferences prefs, String key) async {
+    try {
+      final v = await _secure.read(key: key).timeout(const Duration(seconds: 2));
+      if (v != null && v.isNotEmpty) return v;
+    } catch (_) {}
+    final legacy = prefs.getString(key);
+    if (legacy != null && legacy.isNotEmpty) {
+      try {
+        await _secure.write(key: key, value: legacy).timeout(const Duration(seconds: 2));
+        await prefs.remove(key);
+      } catch (_) {}
+      return legacy;
+    }
+    return null;
+  }
+
+  Future<void> _writeSecret(SharedPreferences prefs, String key, String? value) async {
+    try {
+      if (value == null || value.isEmpty) {
+        await _secure.delete(key: key).timeout(const Duration(seconds: 2));
+        await prefs.remove(key);
+      } else {
+        await _secure.write(key: key, value: value).timeout(const Duration(seconds: 2));
+        await prefs.remove(key);
+      }
+      return;
+    } catch (_) {}
+    if (value == null || value.isEmpty) {
+      await prefs.remove(key);
+    } else {
+      await prefs.setString(key, value);
+    }
+  }
+
   @override
   AuthSession build() {
     _restoreSession();
@@ -64,11 +101,11 @@ class SessionNotifier extends Notifier<AuthSession> {
     final prefs = await SharedPreferences.getInstance();
     await Future.delayed(const Duration(milliseconds: 900));
     final roleStr = prefs.getString(_kRoleKey);
-    final token = prefs.getString(_kTokenKey);
+    final token = await _readSecret(prefs, _kTokenKey);
     final userMap = _decodeMap(prefs.getString(_kUserKey));
-    final adminToken = prefs.getString(_kAdminTokenKey);
+    final adminToken = await _readSecret(prefs, _kAdminTokenKey);
     final adminUser = _decodeMap(prefs.getString(_kAdminUserKey));
-    final linkedDrvToken = prefs.getString(_kLinkedDriverTokenKey);
+    final linkedDrvToken = await _readSecret(prefs, _kLinkedDriverTokenKey);
     final linkedDrvUser = _decodeMap(prefs.getString(_kLinkedDriverUserKey));
 
     AppRole? role;
@@ -105,7 +142,7 @@ class SessionNotifier extends Notifier<AuthSession> {
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kRoleKey, role.name);
-    await prefs.setString(_kTokenKey, token);
+    await _writeSecret(prefs, _kTokenKey, token);
     await prefs.setString(_kUserKey, jsonEncode(user));
 
     String? admToken;
@@ -113,20 +150,20 @@ class SessionNotifier extends Notifier<AuthSession> {
     if (role == AppRole.admin) {
       admToken = token;
       admUser = user;
-      await prefs.setString(_kAdminTokenKey, token);
+      await _writeSecret(prefs, _kAdminTokenKey, token);
       await prefs.setString(_kAdminUserKey, jsonEncode(user));
     } else {
-      await prefs.remove(_kAdminTokenKey);
+      await _writeSecret(prefs, _kAdminTokenKey, null);
       await prefs.remove(_kAdminUserKey);
     }
 
     if (linkedDriverToken != null && linkedDriverToken.isNotEmpty) {
-      await prefs.setString(_kLinkedDriverTokenKey, linkedDriverToken);
+      await _writeSecret(prefs, _kLinkedDriverTokenKey, linkedDriverToken);
       if (linkedDriverUser != null) {
         await prefs.setString(_kLinkedDriverUserKey, jsonEncode(linkedDriverUser));
       }
     } else {
-      await prefs.remove(_kLinkedDriverTokenKey);
+      await _writeSecret(prefs, _kLinkedDriverTokenKey, null);
       await prefs.remove(_kLinkedDriverUserKey);
     }
 
@@ -151,12 +188,12 @@ class SessionNotifier extends Notifier<AuthSession> {
     final admToken = state.adminToken ?? state.token!;
     final admUser = state.adminUser ?? state.user!;
 
-    await prefs.setString(_kAdminTokenKey, admToken);
+    await _writeSecret(prefs, _kAdminTokenKey, admToken);
     await prefs.setString(_kAdminUserKey, jsonEncode(admUser));
-    await prefs.setString(_kLinkedDriverTokenKey, driverToken);
+    await _writeSecret(prefs, _kLinkedDriverTokenKey, driverToken);
     await prefs.setString(_kLinkedDriverUserKey, jsonEncode(driverUser));
     await prefs.setString(_kRoleKey, AppRole.driver.name);
-    await prefs.setString(_kTokenKey, driverToken);
+    await _writeSecret(prefs, _kTokenKey, driverToken);
     await prefs.setString(_kUserKey, jsonEncode(driverUser));
 
     state = AuthSession(
@@ -178,7 +215,7 @@ class SessionNotifier extends Notifier<AuthSession> {
     final admUser = state.adminUser ?? {'username': 'Admin'};
 
     await prefs.setString(_kRoleKey, AppRole.admin.name);
-    await prefs.setString(_kTokenKey, admToken);
+    await _writeSecret(prefs, _kTokenKey, admToken);
     await prefs.setString(_kUserKey, jsonEncode(admUser));
 
     state = AuthSession(
@@ -212,11 +249,11 @@ class SessionNotifier extends Notifier<AuthSession> {
   Future<void> clearSession() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kRoleKey);
-    await prefs.remove(_kTokenKey);
+    await _writeSecret(prefs, _kTokenKey, null);
     await prefs.remove(_kUserKey);
-    await prefs.remove(_kAdminTokenKey);
+    await _writeSecret(prefs, _kAdminTokenKey, null);
     await prefs.remove(_kAdminUserKey);
-    await prefs.remove(_kLinkedDriverTokenKey);
+    await _writeSecret(prefs, _kLinkedDriverTokenKey, null);
     await prefs.remove(_kLinkedDriverUserKey);
     state = const AuthSession(initialized: true);
   }

@@ -15,6 +15,7 @@ class MyBookingsScreen extends ConsumerStatefulWidget {
 
 class _MyBookingsScreenState extends ConsumerState<MyBookingsScreen> {
   bool _loading = true;
+  String _filter = 'all';
   List<Map<String, dynamic>> _trips = [];
 
   @override
@@ -53,28 +54,41 @@ class _MyBookingsScreenState extends ConsumerState<MyBookingsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Live Cab • ${track['vehicleNumber'] ?? ''}'),
-        content: SizedBox(
-          width: 300,
-          height: 260,
-          child: FlutterMap(
-            options: MapOptions(initialCenter: point, initialZoom: 14),
-            children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.pondy.tours',
-              ),
-              MarkerLayer(
-                markers: [
-                  Marker(
-                    point: point,
-                    width: 48,
-                    height: 48,
-                    child: const Icon(Icons.local_taxi, color: AppTheme.primary, size: 32),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Speed: ${track['speedKmh'] ?? 0} km/h'
+              '${track['accuracyMeters'] != null ? ' • Accuracy ±${track['accuracyMeters']}m' : ''}'
+              '${track['isStale'] == true ? ' • Signal >5m old' : ''}',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 300,
+              height: 240,
+              child: FlutterMap(
+                options: MapOptions(initialCenter: point, initialZoom: 14),
+                children: [
+                  TileLayer(
+                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.pondy.tours',
+                  ),
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: point,
+                        width: 48,
+                        height: 48,
+                        child: const Icon(Icons.local_taxi, color: AppTheme.primary, size: 32),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
@@ -147,22 +161,46 @@ class _MyBookingsScreenState extends ConsumerState<MyBookingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _trips.isEmpty
-              ? ListView(
-                  children: const [
-                    SizedBox(height: 120),
-                    Center(child: Text('No trips yet. Tap "Book Cab" to get an instant fare!')),
-                  ],
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(14),
-                  itemCount: _trips.length,
-                  itemBuilder: (ctx, i) {
-                    final t = _trips[i];
+    final shownTrips = _trips.where((t) {
+      final st = (t['status'] ?? '').toString();
+      if (_filter == 'completed') return st == 'completed';
+      if (_filter == 'cancelled') return st == 'cancelled';
+      if (_filter == 'upcoming') return st != 'completed' && st != 'cancelled';
+      return true;
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          child: SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'all', label: Text('All', style: TextStyle(fontSize: 11))),
+              ButtonSegment(value: 'upcoming', label: Text('Upcoming', style: TextStyle(fontSize: 11))),
+              ButtonSegment(value: 'completed', label: Text('Done', style: TextStyle(fontSize: 11))),
+              ButtonSegment(value: 'cancelled', label: Text('Cancel', style: TextStyle(fontSize: 11))),
+            ],
+            selected: {_filter},
+            onSelectionChanged: (s) => setState(() => _filter = s.first),
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : shownTrips.isEmpty
+                    ? ListView(
+                        children: const [
+                          SizedBox(height: 120),
+                          Center(child: Text('No trips in this filter yet.')),
+                        ],
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(14),
+                        itemCount: shownTrips.length,
+                        itemBuilder: (ctx, i) {
+                          final t = shownTrips[i];
                     final st = (t['status'] ?? '').toString();
                     return Card(
                       margin: const EdgeInsets.only(bottom: 12),
@@ -235,6 +273,9 @@ class _MyBookingsScreenState extends ConsumerState<MyBookingsScreen> {
                     );
                   },
                 ),
+          ),
+        ),
+      ],
     );
   }
 }

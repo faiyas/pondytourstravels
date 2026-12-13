@@ -326,14 +326,40 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
             color: const Color(0xFFF0FDF4),
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('Estimated Trip Fare:', style: TextStyle(fontWeight: FontWeight.w800)),
-                  Text(
-                    formatInr(est),
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: AppTheme.success),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Estimated Trip Fare:', style: TextStyle(fontWeight: FontWeight.w800)),
+                      Text(
+                        formatInr(est),
+                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: AppTheme.success),
+                      ),
+                    ],
                   ),
+                  if (_pricing[_vehicleType] is Map) ...[
+                    const SizedBox(height: 6),
+                    Builder(builder: (_) {
+                      final v = Map<String, dynamic>.from(_pricing[_vehicleType] as Map);
+                      final kmInput = double.tryParse(_distanceCtrl.text) ?? 0;
+                      final minKm = _tripType == 'round'
+                          ? (v['min_roundtrip_km'] as num? ?? 250).toDouble()
+                          : (v['min_oneway_km'] as num? ?? 130).toDouble();
+                      final effKm = kmInput < minKm ? minKm : kmInput;
+                      final rate = _tripType == 'round'
+                          ? (v['roundtrip_rate'] as num? ?? 12).toDouble()
+                          : (v['oneway_rate'] as num? ?? 14).toDouble();
+                      final allow = effKm >= 400
+                          ? (v['over_400km_allowance'] as num? ?? 600).round()
+                          : (v['driver_allowance'] as num? ?? 400).round();
+                      return Text(
+                        'Breakdown: ${effKm.round()} km × ₹${rate.round()}/km + Driver Bata ₹$allow (Toll/Permit extra if applicable)',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF334155), fontWeight: FontWeight.w600),
+                      );
+                    }),
+                  ],
                 ],
               ),
             ),

@@ -49,6 +49,7 @@ class Driver(models.Model):
     ai_verification_score = models.IntegerField(null=True, blank=True)
     ai_verification_report = models.JSONField(default=dict, blank=True)
     ai_verified_at = models.DateTimeField(null=True, blank=True)
+    kyc_ai_consent = models.BooleanField(default=False)
 
     # Onboarding Status & Admin Review
     onboarding_step = models.IntegerField(default=1)
@@ -69,6 +70,7 @@ class Driver(models.Model):
     last_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     last_heading = models.FloatField(default=0.0)
     last_speed_kmh = models.FloatField(default=0.0)
+    last_accuracy_meters = models.FloatField(null=True, blank=True)
     last_location_at = models.DateTimeField(null=True, blank=True)
     is_online = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -176,6 +178,7 @@ class Booking(models.Model):
     customer_rating = models.IntegerField(null=True, blank=True)
     customer_feedback = models.TextField(blank=True, null=True)
     feedback_submitted_at = models.DateTimeField(null=True, blank=True)
+    pricing_snapshot = models.JSONField(default=dict, blank=True)
     status_history = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

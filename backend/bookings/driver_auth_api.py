@@ -4,6 +4,7 @@ import secrets
 import datetime
 import urllib.request
 from django.contrib.auth import authenticate
+from django.db import transaction
 from django.utils import timezone
 from django.contrib.auth.hashers import make_password, check_password
 from rest_framework import status
@@ -15,6 +16,7 @@ from rest_framework.authtoken.models import Token
 from .models import Driver, Vehicle, Booking, Customer
 from .nvidia_ai_verifier import run_ai_verification_async
 from .billing_utils import get_booking_billing_snapshot, apply_booking_billing_update, round_inr
+from .notifications_service import emit_booking_notification, mask_aadhaar
 
 KYC_FILE_FIELDS = {
     'vehicleFrontPhoto': 'vehicle_front_photo',
@@ -326,6 +328,8 @@ def driver_documents_submit(request):
     driver.rc_number = (data.get('rcNumber') or '').strip().upper()
     driver.insurance_expiry = data.get('insuranceExpiry') or None
     driver.fitness_expiry = data.get('fitnessExpiry') or None
+    if 'kycAiConsent' in data:
+        driver.kyc_ai_consent = bool(data.get('kycAiConsent'))
 
     # Validate & store optimized base64 KYC/Vehicle images
     kyc_payload = data.get('kycFiles') if isinstance(data.get('kycFiles'), dict) else {}
@@ -462,107 +466,116 @@ def driver_duty_update_status(request, pk):
     if not driver.documents_approved or driver.status not in ['active', 'on_duty']:
         return Response({'success': False, 'error': 'Driver account is not approved for trip updates.'}, status=status.HTTP_403_FORBIDDEN)
 
-    try:
-        booking = Booking.objects.select_related('lead').get(pk=pk)
-    except Booking.DoesNotExist:
-        return Response({'success': False, 'error': 'Booking voucher not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    clean_p = clean_phone(driver.phone)
-    is_assigned = (booking.driver_id == driver.id) or (booking.driver_phone and clean_phone(booking.driver_phone) == clean_p)
-    if not is_assigned:
-        return Response({'success': False, 'error': 'Permission denied. This duty is not assigned to you.'}, status=status.HTTP_403_FORBIDDEN)
-
-    if booking.status == 'cancelled':
-        return Response({'success': False, 'error': 'Cancelled bookings cannot be updated.'}, status=status.HTTP_400_BAD_REQUEST)
-
     data = request.data
     new_status = data.get('status')
     if new_status not in ['in_progress', 'completed']:
         return Response({'success': False, 'error': 'Invalid status update.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    prev_status = booking.status
-    history = getattr(booking, 'status_history', []) or []
+    actor = f"driver:{driver.name}"
+    with transaction.atomic():
+        try:
+            booking = Booking.objects.select_for_update().select_related('lead').get(pk=pk)
+        except Booking.DoesNotExist:
+            return Response({'success': False, 'error': 'Booking voucher not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    if new_status == 'in_progress':
-        # Trip starts with Base Fare + Driver Allowance
-        req_base = data.get('baseFare')
-        req_allowance = data.get('driverAllowance')
-        for val_name, val in [('baseFare', req_base), ('driverAllowance', req_allowance)]:
-            if val is not None and float(val or 0) < 0:
-                return Response({'success': False, 'error': f'{val_name} cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+        clean_p = clean_phone(driver.phone)
+        is_assigned = (booking.driver_id == driver.id) or (booking.driver_phone and clean_phone(booking.driver_phone) == clean_p)
+        if not is_assigned:
+            return Response({'success': False, 'error': 'Permission denied. This duty is not assigned to you.'}, status=status.HTTP_403_FORBIDDEN)
+
+        if booking.status == 'cancelled':
+            return Response({'success': False, 'error': 'Cancelled bookings cannot be updated.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        prev_status = booking.status
+        history = getattr(booking, 'status_history', []) or []
+
+        if new_status == 'in_progress':
+            if prev_status in ('in_progress', 'completed'):
+                return Response({'success': False, 'error': f'Trip is already {prev_status}.'}, status=status.HTTP_400_BAD_REQUEST)
+            req_base = data.get('baseFare')
+            req_allowance = data.get('driverAllowance')
+            for val_name, val in [('baseFare', req_base), ('driverAllowance', req_allowance)]:
+                if val is not None and float(val or 0) < 0:
+                    return Response({'success': False, 'error': f'{val_name} cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            snap = apply_booking_billing_update(
+                booking,
+                base_fare=req_base,
+                driver_allowance=req_allowance,
+            )
+            if not booking.started_at:
+                booking.started_at = timezone.now()
+            booking.status = 'in_progress'
+            if booking.driver_id is None:
+                booking.driver = driver
+            history.append({
+                'from': prev_status,
+                'to': 'in_progress',
+                'actor': actor,
+                'timestamp': timezone.now().isoformat(),
+                'note': (
+                    f"Driver {driver.name} started trip "
+                    f"(Base Fare ₹{snap['baseFare']} + Driver Allowance ₹{snap['driverAllowance']} = ₹{snap['startingTotal']})"
+                ),
+            })
+            booking.status_history = history
+            booking.save()
+
+            driver.status = 'on_duty'
+            driver.save(update_fields=['status'])
+
+            emit_booking_notification('trip_started', booking=booking, driver=driver, actor=actor)
+            return Response({
+                'success': True,
+                'bookingStatus': booking.status,
+                'billing': snap,
+            })
+
+        # new_status == 'completed' (Closing trip with Toll & Other charges)
+        if prev_status == 'completed':
+            return Response({'success': False, 'error': 'Trip is already completed and closed.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            toll_val = data.get('tollCharges', booking.toll_charges or 0)
+            other_val = data.get('otherCharges', booking.other_charges or 0)
+            if float(toll_val or 0) < 0 or float(other_val or 0) < 0:
+                return Response({'success': False, 'error': 'Toll and other charges cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+        except (ValueError, TypeError):
+            return Response({'success': False, 'error': 'Please enter valid numeric amounts for toll and other charges.'}, status=status.HTTP_400_BAD_REQUEST)
 
         snap = apply_booking_billing_update(
             booking,
-            base_fare=req_base,
-            driver_allowance=req_allowance,
+            base_fare=data.get('baseFare'),
+            driver_allowance=data.get('driverAllowance'),
+            toll_charges=round_inr(toll_val),
+            other_charges=round_inr(other_val),
+            other_charges_note=data.get('otherChargesNote', booking.other_charges_note),
         )
-        if not booking.started_at:
-            booking.started_at = timezone.now()
-        booking.status = 'in_progress'
+        booking.status = 'completed'
+        booking.completed_at = timezone.now()
         if booking.driver_id is None:
             booking.driver = driver
+
+        extra_note = f" ({snap['otherChargesNote']})" if snap['otherChargesNote'] else ""
         history.append({
             'from': prev_status,
-            'to': 'in_progress',
+            'to': 'completed',
+            'actor': actor,
             'timestamp': timezone.now().isoformat(),
             'note': (
-                f"Driver {driver.name} started trip "
-                f"(Base Fare ₹{snap['baseFare']} + Driver Allowance ₹{snap['driverAllowance']} = ₹{snap['startingTotal']})"
+                f"Driver {driver.name} closed trip — Base ₹{snap['baseFare']}, "
+                f"Allowance ₹{snap['driverAllowance']}, Toll ₹{snap['tollCharges']}, "
+                f"Other ₹{snap['otherCharges']}{extra_note} | Final Total ₹{snap['actualFare']}"
             ),
         })
         booking.status_history = history
         booking.save()
 
-        driver.status = 'on_duty'
-        driver.save(update_fields=['status'])
-
-        return Response({
-            'success': True,
-            'bookingStatus': booking.status,
-            'billing': snap,
-        })
-
-    # new_status == 'completed' (Closing trip with Toll & Other charges)
-    try:
-        toll_val = data.get('tollCharges', booking.toll_charges or 0)
-        other_val = data.get('otherCharges', booking.other_charges or 0)
-        if float(toll_val or 0) < 0 or float(other_val or 0) < 0:
-            return Response({'success': False, 'error': 'Toll and other charges cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
-    except (ValueError, TypeError):
-        return Response({'success': False, 'error': 'Please enter valid numeric amounts for toll and other charges.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    snap = apply_booking_billing_update(
-        booking,
-        base_fare=data.get('baseFare'),
-        driver_allowance=data.get('driverAllowance'),
-        toll_charges=round_inr(toll_val),
-        other_charges=round_inr(other_val),
-        other_charges_note=data.get('otherChargesNote', booking.other_charges_note),
-    )
-    booking.status = 'completed'
-    booking.completed_at = timezone.now()
-    if booking.driver_id is None:
-        booking.driver = driver
-
-    extra_note = f" ({snap['otherChargesNote']})" if snap['otherChargesNote'] else ""
-    history.append({
-        'from': prev_status,
-        'to': 'completed',
-        'timestamp': timezone.now().isoformat(),
-        'note': (
-            f"Driver {driver.name} closed trip — Base ₹{snap['baseFare']}, "
-            f"Allowance ₹{snap['driverAllowance']}, Toll ₹{snap['tollCharges']}, "
-            f"Other ₹{snap['otherCharges']}{extra_note} | Final Total ₹{snap['actualFare']}"
-        ),
-    })
-    booking.status_history = history
-    booking.save()
-
-    if prev_status != 'completed':
         driver.total_trips = (driver.total_trips or 0) + 1
-    driver.status = 'active'
-    driver.save(update_fields=['total_trips', 'status'])
+        driver.status = 'active'
+        driver.save(update_fields=['total_trips', 'status'])
 
+    emit_booking_notification('trip_completed', booking=booking, driver=driver, actor=actor)
     return Response({
         'success': True,
         'bookingStatus': booking.status,
@@ -852,40 +865,42 @@ def customer_cancel_booking(request, pk):
         return Response({'success': False, 'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
 
     phone_suffix = clean_phone(customer.phone)
-    try:
-        booking = Booking.objects.select_related('lead').get(pk=pk)
-    except Booking.DoesNotExist:
-        return Response({'success': False, 'error': 'Booking not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    # Security: Ensure this booking belongs to the authenticated customer
-    if not booking.lead.customer_phone.endswith(phone_suffix):
-        return Response({'success': False, 'error': 'Permission denied. This booking does not belong to your account.'}, status=status.HTTP_403_FORBIDDEN)
-
-    if booking.status in ['completed', 'cancelled']:
-        return Response({'success': False, 'error': f'Booking is already {booking.status}.'}, status=status.HTTP_400_BAD_REQUEST)
-
     reason = request.data.get('reason', '').strip()
     if not reason:
         return Response({'success': False, 'error': 'Please provide a reason for cancellation.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    booking.cancellation_requested = True
-    booking.cancellation_request_reason = reason
-    booking.cancellation_reason = f"Customer cancellation request: {reason}"
-    
-    # If trip was still pending confirmation, mark cancelled immediately; if driver already assigned, flag for dispatch admin
-    if booking.status in ['pending', 'quotation_sent']:
-        booking.status = 'cancelled'
+    actor = f"customer:{customer.name}"
+    with transaction.atomic():
+        try:
+            booking = Booking.objects.select_for_update().select_related('lead').get(pk=pk)
+        except Booking.DoesNotExist:
+            return Response({'success': False, 'error': 'Booking not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    history = booking.status_history or []
-    history.append({
-        'status': booking.status,
-        'action': 'customer_cancellation_requested',
-        'note': f"Cancellation requested by passenger ({customer.name}): {reason}",
-        'timestamp': timezone.now().isoformat(),
-    })
-    booking.status_history = history
-    booking.save()
+        if not booking.lead.customer_phone.endswith(phone_suffix):
+            return Response({'success': False, 'error': 'Permission denied. This booking does not belong to your account.'}, status=status.HTTP_403_FORBIDDEN)
 
+        if booking.status in ['completed', 'cancelled']:
+            return Response({'success': False, 'error': f'Booking is already {booking.status}.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        booking.cancellation_requested = True
+        booking.cancellation_request_reason = reason
+        booking.cancellation_reason = f"Customer cancellation request: {reason}"
+
+        if booking.status in ['pending', 'quotation_sent']:
+            booking.status = 'cancelled'
+
+        history = booking.status_history or []
+        history.append({
+            'status': booking.status,
+            'actor': actor,
+            'action': 'customer_cancellation_requested',
+            'note': f"Cancellation requested by passenger ({customer.name}): {reason}",
+            'timestamp': timezone.now().isoformat(),
+        })
+        booking.status_history = history
+        booking.save()
+
+    emit_booking_notification('customer_cancellation_requested', booking=booking, actor=actor)
     return Response({
         'success': True,
         'message': 'Cancellation request submitted successfully. Our dispatch team will process it immediately.',
@@ -957,13 +972,24 @@ def driver_location_update(request):
     data = request.data or {}
     update_fields = []
 
+    acc_raw = data.get('accuracyMeters')
+    parsed_acc = None
+    if acc_raw is not None:
+        try:
+            parsed_acc = max(0.0, float(acc_raw))
+            driver.last_accuracy_meters = round(parsed_acc, 1)
+            update_fields.append('last_accuracy_meters')
+        except (TypeError, ValueError):
+            pass
+
     lat_raw = data.get('latitude')
     lng_raw = data.get('longitude')
     if lat_raw is not None and lng_raw is not None:
         try:
             lat = float(lat_raw)
             lng = float(lng_raw)
-            if -90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0:
+            # Ignore extreme inaccurate cell-tower jumps (>300m) when updating coordinates
+            if -90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0 and (parsed_acc is None or parsed_acc <= 300.0):
                 driver.last_latitude = round(lat, 6)
                 driver.last_longitude = round(lng, 6)
                 driver.last_location_at = timezone.now()
@@ -1000,6 +1026,7 @@ def driver_location_update(request):
         'isOnline': driver.is_online,
         'latitude': float(driver.last_latitude) if driver.last_latitude is not None else None,
         'longitude': float(driver.last_longitude) if driver.last_longitude is not None else None,
+        'accuracyMeters': round(float(driver.last_accuracy_meters), 1) if getattr(driver, 'last_accuracy_meters', None) is not None else None,
         'lastLocationAt': driver.last_location_at.isoformat() if driver.last_location_at else None,
     })
 
@@ -1028,6 +1055,7 @@ def customer_track_driver(request, pk):
 
     drv = booking.driver
     has_coords = drv.last_latitude is not None and drv.last_longitude is not None
+    seconds_ago = int((timezone.now() - drv.last_location_at).total_seconds()) if drv.last_location_at else None
     return Response({
         'success': True,
         'canTrack': has_coords,
@@ -1039,6 +1067,9 @@ def customer_track_driver(request, pk):
         'longitude': float(drv.last_longitude) if has_coords else None,
         'heading': float(drv.last_heading or 0.0),
         'speedKmh': round(float(drv.last_speed_kmh or 0.0), 1),
+        'accuracyMeters': round(float(drv.last_accuracy_meters), 1) if getattr(drv, 'last_accuracy_meters', None) is not None else None,
+        'secondsAgo': seconds_ago,
+        'isStale': bool(seconds_ago is None or seconds_ago > 300),
         'isOnline': bool(drv.is_online),
         'lastLocationAt': drv.last_location_at.isoformat() if drv.last_location_at else None,
     })

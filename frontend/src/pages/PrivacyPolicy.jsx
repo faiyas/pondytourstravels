@@ -66,7 +66,7 @@ export default function PrivacyPolicy() {
               Privacy Policy
             </h1>
             <p className="text-sm text-muted-foreground font-semibold mt-1">
-              Effective Date: May 18, 2026 • Website:{" "}
+              Effective Date: May 18, 2026 â€¢ Website:{" "}
               <a href="https://pondytourstravels.com/" className="text-primary hover:underline font-bold">
                 https://pondytourstravels.com/
               </a>
@@ -109,7 +109,7 @@ export default function PrivacyPolicy() {
               Phone:{" "}
               <a href="tel:+916374070342" className="text-primary hover:underline">
                 +91 63740 70342
-              </a>
+              </a> | <a href="tel:+919025232453" className="text-primary hover:underline">+91 90252 32453</a> (24/7 Dispatch Support)
             </p>
             <p>
               Email:{" "}

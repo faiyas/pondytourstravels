@@ -71,6 +71,7 @@ class DriverRepository {
     double? longitude,
     double? heading,
     double? speedKmh,
+    double? accuracyMeters,
     required bool isOnline,
   }) async {
     final dio = _ref.read(apiClientProvider).dio;
@@ -81,6 +82,7 @@ class DriverRepository {
         'longitude': ?longitude,
         'heading': ?heading,
         'speedKmh': ?speedKmh,
+        'accuracyMeters': ?accuracyMeters,
         'isOnline': isOnline,
       },
     );
