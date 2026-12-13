@@ -335,6 +335,8 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
       });
     final historyRaw = b['statusHistory'];
     final historyList = historyRaw is List ? historyRaw : const [];
+    final origStatus = (b['status'] ?? '').toString();
+    final isLocked = origStatus == 'completed' || origStatus == 'cancelled';
 
     await showModalBottomSheet(
       context: context,
@@ -351,7 +353,91 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
+              children: isLocked
+                  ? [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Trip Summary • ${b['bookingId']}',
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                          ),
+                          StatusBadge(label: origStatus),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Text(
+                          'This booking is closed and locked (read-only). Driver assignment and billing cannot be edited.',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text('${b['pickup']} ➔ ${b['drop']}', style: const TextStyle(fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Customer: ${b['customerName']} (${b['customerPhone']})\nSchedule: ${b['travelDate']} ${b['preferredTime']}',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Driver: ${b['driverName'] ?? '-'} (${b['driverPhone'] ?? '-'})\nCab: ${b['vehicleNumber'] ?? '-'}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      const Divider(height: 18),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 6,
+                        children: [
+                          Text('Base: ${formatInr(b['baseFare'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          Text('Bata: ${formatInr(b['driverAllowance'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          Text('Toll: ${formatInr(b['tollCharges'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          Text('Other: ${formatInr(b['otherCharges'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          Text('Advance: ${formatInr(b['advancePaid'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          Text('Total: ${formatInr(b['actualFare'])}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: AppTheme.primary)),
+                          Text('Balance: ${formatInr(b['balanceAmount'])}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: AppTheme.success)),
+                        ],
+                      ),
+                      if ((b['otherChargesNote'] ?? '').toString().trim().isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text('Other Note: ${b['otherChargesNote']}', style: const TextStyle(fontSize: 11)),
+                      ],
+                      if ((b['adminNotes'] ?? '').toString().trim().isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text('Admin Notes: ${b['adminNotes']}', style: const TextStyle(fontSize: 11)),
+                      ],
+                      if ((b['cancellationReason'] ?? '').toString().trim().isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text('Cancellation Reason: ${b['cancellationReason']}', style: const TextStyle(fontSize: 11, color: AppTheme.danger)),
+                      ],
+                      if (historyList.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: Text('Status History (${historyList.length})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                          children: historyList.take(8).map((h) {
+                            final entry = h is Map ? h : {};
+                            return ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('${entry['status'] ?? ''} • ${entry['note'] ?? ''}', style: const TextStyle(fontSize: 11)),
+                              subtitle: Text('${entry['timestamp'] ?? ''}', style: const TextStyle(fontSize: 10)),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Close'),
+                      ),
+                    ]
+                  : [
                 Text(
                   'Dispatch ${b['bookingId']}',
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
@@ -621,39 +707,56 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
                                       style: const TextStyle(fontSize: 11, color: AppTheme.success, fontWeight: FontWeight.w700),
                                     ),
                                   const SizedBox(height: 8),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: OutlinedButton(
-                                          onPressed: () => _openBookingEditDialog(b),
-                                          child: const Text('Assign / Edit'),
-                                        ),
-                                      ),
-                                      if ((b['customerPhone'] ?? '').toString().isNotEmpty) ...[
-                                        const SizedBox(width: 6),
-                                        IconButton.filledTonal(
-                                          onPressed: () => launchWhatsAppMessage(
-                                            b['customerPhone']?.toString(),
-                                            'Booking Confirmed (${b['bookingId']}): ${b['pickup']} -> ${b['drop']} on ${b['travelDate']} ${b['preferredTime']}. Driver: ${b['driverName'] ?? 'Assigned soon'} (${b['driverPhone'] ?? '-'}), Cab: ${b['vehicleNumber'] ?? '-'}. Balance: ${formatInr(b['balanceAmount'])}',
+                                  Builder(builder: (_) {
+                                    final st = (b['status'] ?? 'confirmed').toString();
+                                    final isClosed = st == 'completed' || st == 'cancelled';
+                                    return Row(
+                                      children: [
+                                        Expanded(
+                                          child: OutlinedButton.icon(
+                                            onPressed: () => _openBookingEditDialog(b),
+                                            icon: Icon(
+                                              isClosed
+                                                  ? Icons.receipt_long_outlined
+                                                  : Icons.edit_outlined,
+                                              size: 16,
+                                            ),
+                                            label: Text(
+                                              isClosed ? 'View Summary' : 'Assign / Edit',
+                                            ),
                                           ),
-                                          icon: const Icon(Icons.chat_outlined, size: 18),
-                                          tooltip: 'Send Voucher to Customer WA',
                                         ),
-                                      ],
-                                      if (b['driverPhone'] != null &&
-                                          b['driverPhone'].toString().isNotEmpty) ...[
-                                        const SizedBox(width: 8),
-                                        IconButton.filledTonal(
-                                          onPressed: () => launchWhatsAppMessage(
-                                            b['driverPhone']?.toString(),
-                                            'Booking ${b['bookingId']}: ${b['pickup']} -> ${b['drop']} on ${b['travelDate']} ${b['preferredTime']}. Guest: ${b['customerName']} (${b['customerPhone']}). Balance: ${formatInr(b['balanceAmount'])}',
+                                        if ((b['customerPhone'] ?? '').toString().isNotEmpty) ...[
+                                          const SizedBox(width: 6),
+                                          IconButton.filledTonal(
+                                            onPressed: () => launchWhatsAppMessage(
+                                              b['customerPhone']?.toString(),
+                                              isClosed
+                                                  ? 'Trip Receipt (${b['bookingId']}): ${b['pickup']} -> ${b['drop']} on ${b['travelDate']}. Total: ${formatInr(b['actualFare'])}. Thank you for riding with Pondy Tours & Travels!'
+                                                  : 'Booking Confirmed (${b['bookingId']}): ${b['pickup']} -> ${b['drop']} on ${b['travelDate']} ${b['preferredTime']}. Driver: ${b['driverName'] ?? 'Assigned soon'} (${b['driverPhone'] ?? '-'}), Cab: ${b['vehicleNumber'] ?? '-'}. Balance: ${formatInr(b['balanceAmount'])}',
+                                            ),
+                                            icon: const Icon(Icons.chat_outlined, size: 18),
+                                            tooltip: isClosed
+                                                ? 'Send Receipt to Customer WA'
+                                                : 'Send Voucher to Customer WA',
                                           ),
-                                          icon: const Icon(Icons.share, size: 18),
-                                          tooltip: 'Send Dispatch to Driver WA',
-                                        ),
+                                        ],
+                                        if (!isClosed &&
+                                            b['driverPhone'] != null &&
+                                            b['driverPhone'].toString().isNotEmpty) ...[
+                                          const SizedBox(width: 8),
+                                          IconButton.filledTonal(
+                                            onPressed: () => launchWhatsAppMessage(
+                                              b['driverPhone']?.toString(),
+                                              'Booking ${b['bookingId']}: ${b['pickup']} -> ${b['drop']} on ${b['travelDate']} ${b['preferredTime']}. Guest: ${b['customerName']} (${b['customerPhone']}). Balance: ${formatInr(b['balanceAmount'])}',
+                                            ),
+                                            icon: const Icon(Icons.share, size: 18),
+                                            tooltip: 'Send Dispatch to Driver WA',
+                                          ),
+                                        ],
                                       ],
-                                    ],
-                                  ),
+                                    );
+                                  }),
                                 ],
                               ),
                             ),

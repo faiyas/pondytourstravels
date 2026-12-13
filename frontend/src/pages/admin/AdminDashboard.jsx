@@ -554,6 +554,7 @@ export default function AdminDashboard() {
     const balance = Math.max(0, fare - advance);
     setEditingBooking({
       ...booking,
+      initialStatus: booking.status,
       baseFare,
       driverAllowance,
       tollCharges,
@@ -1864,31 +1865,43 @@ Have a pleasant and safe journey with us!
 
                     {/* 5. Action Buttons Bar */}
                     <div className="mt-4 pt-3 flex items-center gap-2">
-                      <button
-                        onClick={() => handleOpenEditModal(b)}
-                        className="flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-primary hover:bg-primary/95 text-primary-foreground font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Assign Driver / Edit</span>
-                      </button>
-
-                      {b.driverPhone && (
+                      {b.status === "completed" || b.status === "cancelled" ? (
                         <button
-                          type="button"
-                          onClick={() => handleSendDriverWhatsApp(b)}
-                          className="min-h-[40px] px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-                          title="Send Duty Assignment to Driver on WhatsApp"
+                          onClick={() => handleOpenEditModal(b)}
+                          className="flex-1 min-h-[40px] py-2 px-3 rounded-xl border border-border bg-muted/60 hover:bg-muted text-foreground font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
                         >
-                          <Car className="w-3.5 h-3.5" />
-                          <span className="hidden sm:inline">Driver</span>
+                          <FileCheck className="w-3.5 h-3.5 text-primary" />
+                          <span>{b.status === "completed" ? "Completed • View Summary" : "Cancelled • View Details"}</span>
                         </button>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => handleOpenEditModal(b)}
+                            className="flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-primary hover:bg-primary/95 text-primary-foreground font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Assign Driver / Edit</span>
+                          </button>
+
+                          {b.driverPhone && (
+                            <button
+                              type="button"
+                              onClick={() => handleSendDriverWhatsApp(b)}
+                              className="min-h-[40px] px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                              title="Send Duty Assignment to Driver on WhatsApp"
+                            >
+                              <Car className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Driver</span>
+                            </button>
+                          )}
+                        </>
                       )}
 
                       <button
                         type="button"
                         onClick={() => handleSendCustomerWhatsApp(b)}
                         className="min-h-[40px] px-3 py-2 rounded-xl bg-green-600 hover:bg-green-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-                        title="Send Voucher to Customer on WhatsApp"
+                        title={b.status === "completed" ? "Send Receipt to Customer on WhatsApp" : "Send Voucher to Customer on WhatsApp"}
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">Customer</span>
@@ -2933,13 +2946,21 @@ Have a pleasant and safe journey with us!
       {/* ============================================================== */}
       {/* MODAL 1: DISPATCH VOUCHER / DRIVER ASSIGNMENT MODAL            */}
       {/* ============================================================== */}
-      {editingBooking && (
+      {editingBooking && (() => {
+        const isClosedBooking =
+          editingBooking.initialStatus === "completed" ||
+          editingBooking.initialStatus === "cancelled";
+        return (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
           <div className="bg-card border border-border rounded-2xl sm:rounded-3xl p-4 sm:p-6 max-w-lg w-full shadow-2xl animate-fade-in my-auto max-h-[92vh] flex flex-col">
             <div className="flex items-center justify-between pb-3 border-b border-border mb-3.5 shrink-0">
               <div>
                 <h3 className="text-base sm:text-lg font-black text-foreground flex items-center gap-2">
-                  <span>Dispatch Voucher: {editingBooking.bookingId}</span>
+                  <span>
+                    {isClosedBooking
+                      ? `Trip Summary (Read-Only): ${editingBooking.bookingId}`
+                      : `Dispatch Voucher: ${editingBooking.bookingId}`}
+                  </span>
                 </h3>
                 <p className="text-xs text-muted-foreground">
                   Customer: <strong className="text-foreground">{editingBooking.customerName}</strong> ({editingBooking.customerPhone})
@@ -2955,7 +2976,14 @@ Have a pleasant and safe journey with us!
               </button>
             </div>
 
-            <form onSubmit={(e) => handleSaveBookingModal(e, false, false)} className="overflow-y-auto pr-1 space-y-3.5 flex-1">
+            {isClosedBooking && (
+              <div className="mb-3 px-3 py-2 rounded-xl bg-muted border border-border text-xs font-bold text-muted-foreground">
+                This trip is {editingBooking.initialStatus} and locked (read-only). Driver assignment and billing cannot be modified.
+              </div>
+            )}
+
+            <form onSubmit={(e) => !isClosedBooking && handleSaveBookingModal(e, false, false)} className="overflow-y-auto pr-1 space-y-3.5 flex-1">
+              <fieldset disabled={isClosedBooking} className="space-y-3.5 border-0 p-0 m-0">
               <div>
                 <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground mb-1">
                   Trip Status
@@ -3267,43 +3295,53 @@ Have a pleasant and safe journey with us!
                 )}
               </div>
 
+              </fieldset>
               {/* Action Buttons */}
               <div className="pt-2 border-t border-border flex flex-col sm:flex-row gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setEditingBooking(null)}
-                  className="order-3 sm:order-1 sm:w-1/4 py-2.5 rounded-xl border border-border text-foreground font-bold text-xs hover:bg-muted min-h-[42px]"
+                  className={
+                    isClosedBooking
+                      ? "w-full py-2.5 rounded-xl bg-primary text-primary-foreground font-black text-xs min-h-[42px]"
+                      : "order-3 sm:order-1 sm:w-1/4 py-2.5 rounded-xl border border-border text-foreground font-bold text-xs hover:bg-muted min-h-[42px]"
+                  }
                 >
-                  Cancel
+                  {isClosedBooking ? "Close" : "Cancel"}
                 </button>
-                <button
-                  type="button"
-                  disabled={savingBooking}
-                  onClick={(e) => handleSaveBookingModal(e, false, false)}
-                  className="order-2 sm:order-2 sm:w-3/8 py-2.5 rounded-xl border border-border bg-card hover:bg-muted text-foreground font-black text-xs flex items-center justify-center gap-1.5 shadow-sm min-h-[42px]"
-                >
-                  {savingBooking ? (
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4" />
-                  )}
-                  <span>Save Changes</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={savingBooking || !editingBooking.driverPhone}
-                  onClick={(e) => handleSaveBookingModal(e, false, true)}
-                  className="order-1 sm:order-3 sm:flex-1 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-md min-h-[42px]"
-                  title="Save dispatch updates and send duty details to driver via WhatsApp"
-                >
-                  <MessageCircle className="w-4 h-4 shrink-0" />
-                  <span>Save & WhatsApp Driver</span>
-                </button>
+                {!isClosedBooking && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={savingBooking}
+                      onClick={(e) => handleSaveBookingModal(e, false, false)}
+                      className="order-2 sm:order-2 sm:w-3/8 py-2.5 rounded-xl border border-border bg-card hover:bg-muted text-foreground font-black text-xs flex items-center justify-center gap-1.5 shadow-sm min-h-[42px]"
+                    >
+                      {savingBooking ? (
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Save className="w-4 h-4" />
+                      )}
+                      <span>Save Changes</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingBooking || !editingBooking.driverPhone}
+                      onClick={(e) => handleSaveBookingModal(e, false, true)}
+                      className="order-1 sm:order-3 sm:flex-1 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-md min-h-[42px]"
+                      title="Save dispatch updates and send duty details to driver via WhatsApp"
+                    >
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      <span>Save & WhatsApp Driver</span>
+                    </button>
+                  </>
+                )}
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ============================================================== */}
       {/* MODAL 2: REGISTER / EDIT DRIVER & PASSWORD CRUD MODAL          */}
