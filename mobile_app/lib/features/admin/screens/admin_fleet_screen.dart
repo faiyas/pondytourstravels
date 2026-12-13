@@ -323,48 +323,145 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
     }
   }
 
-  Future<void> _openEditVehicleDialog(Map<String, dynamic> v) async {
-    final insCtrl = TextEditingController(text: (v['insuranceExpiry'] ?? '').toString());
-    final fcCtrl = TextEditingController(text: (v['fitnessExpiry'] ?? '').toString());
-    final rcCtrl = TextEditingController(text: (v['rcExpiry'] ?? '').toString());
-    final permitCtrl = TextEditingController(text: (v['permitExpiry'] ?? '').toString());
-    final pucCtrl = TextEditingController(text: (v['pucExpiry'] ?? '').toString());
+  Future<void> _openEditVehicleDialog([Map<String, dynamic>? v]) async {
+    final isEdit = v != null;
+    String category = (v?['category'] ?? 'sedan').toString();
+    if (!['sedan', 'muv', 'innova', 'crysta'].contains(category)) {
+      category = 'sedan';
+    }
+    String status = (v?['status'] ?? 'active').toString();
+    if (!['active', 'maintenance', 'inactive'].contains(status)) {
+      status = 'active';
+    }
+    int? driverId = v?['assignedDriverId'] is int
+        ? v!['assignedDriverId'] as int
+        : int.tryParse((v?['assignedDriverId'] ?? '').toString());
+    if (driverId != null && !_drivers.any((d) => d['id'] == driverId)) {
+      driverId = null;
+    }
 
-    final ok = await showDialog<bool>(
+    final modelCtrl = TextEditingController(text: (v?['modelName'] ?? '').toString());
+    final regCtrl = TextEditingController(text: (v?['registrationNumber'] ?? '').toString());
+    final insCtrl = TextEditingController(text: (v?['insuranceExpiry'] ?? '').toString());
+    final fcCtrl = TextEditingController(text: (v?['fitnessExpiry'] ?? '').toString());
+    final rcCtrl = TextEditingController(text: (v?['rcExpiry'] ?? '').toString());
+    final permitCtrl = TextEditingController(text: (v?['permitExpiry'] ?? '').toString());
+    final pucCtrl = TextEditingController(text: (v?['pucExpiry'] ?? '').toString());
+
+    final ok = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${v['registrationNumber']} Expiry Dates'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: insCtrl, decoration: const InputDecoration(labelText: 'Insurance Expiry (YYYY-MM-DD)')),
-              const SizedBox(height: 8),
-              TextField(controller: fcCtrl, decoration: const InputDecoration(labelText: 'Fitness (FC) Expiry (YYYY-MM-DD)')),
-              const SizedBox(height: 8),
-              TextField(controller: rcCtrl, decoration: const InputDecoration(labelText: 'RC Expiry (YYYY-MM-DD)')),
-              const SizedBox(height: 8),
-              TextField(controller: permitCtrl, decoration: const InputDecoration(labelText: 'Permit Expiry (YYYY-MM-DD)')),
-              const SizedBox(height: 8),
-              TextField(controller: pucCtrl, decoration: const InputDecoration(labelText: 'PUC Expiry (YYYY-MM-DD)')),
-            ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(isEdit ? 'Edit ${v['registrationNumber']}' : 'Add Fleet Vehicle'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: category,
+                  decoration: const InputDecoration(labelText: 'Vehicle Category'),
+                  items: const [
+                    DropdownMenuItem(value: 'sedan', child: Text('Sedan')),
+                    DropdownMenuItem(value: 'muv', child: Text('MUV / SUV')),
+                    DropdownMenuItem(value: 'innova', child: Text('Innova 6+1')),
+                    DropdownMenuItem(value: 'crysta', child: Text('Innova Crysta Luxury')),
+                  ],
+                  onChanged: (val) => setS(() => category = val ?? 'sedan'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: modelCtrl,
+                  decoration: const InputDecoration(labelText: 'Model Name *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: regCtrl,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(labelText: 'Registration Number *'),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: status,
+                  decoration: const InputDecoration(labelText: 'Vehicle Status'),
+                  items: const [
+                    DropdownMenuItem(value: 'active', child: Text('Active')),
+                    DropdownMenuItem(value: 'maintenance', child: Text('Maintenance')),
+                    DropdownMenuItem(value: 'inactive', child: Text('Inactive')),
+                  ],
+                  onChanged: (val) => setS(() => status = val ?? 'active'),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<int?>(
+                  initialValue: driverId,
+                  decoration: const InputDecoration(labelText: 'Assigned Driver'),
+                  items: [
+                    const DropdownMenuItem<int?>(value: null, child: Text('Unassigned')),
+                    ..._drivers.map((d) => DropdownMenuItem<int?>(
+                          value: d['id'] as int,
+                          child: Text(
+                            '${d['name']} (${d['phone']})',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        )),
+                  ],
+                  onChanged: (val) => setS(() => driverId = val),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: insCtrl, decoration: const InputDecoration(labelText: 'Insurance Expiry (YYYY-MM-DD)')),
+                const SizedBox(height: 8),
+                TextField(controller: fcCtrl, decoration: const InputDecoration(labelText: 'Fitness (FC) Expiry (YYYY-MM-DD)')),
+                const SizedBox(height: 8),
+                TextField(controller: rcCtrl, decoration: const InputDecoration(labelText: 'RC Expiry (YYYY-MM-DD)')),
+                const SizedBox(height: 8),
+                TextField(controller: permitCtrl, decoration: const InputDecoration(labelText: 'Permit Expiry (YYYY-MM-DD)')),
+                const SizedBox(height: 8),
+                TextField(controller: pucCtrl, decoration: const InputDecoration(labelText: 'PUC Expiry (YYYY-MM-DD)')),
+              ],
+            ),
           ),
+          actions: [
+            if (isEdit)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'delete'),
+                style: TextButton.styleFrom(foregroundColor: AppTheme.danger),
+                child: const Text('Delete'),
+              ),
+            TextButton(onPressed: () => Navigator.pop(ctx, 'cancel'), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('Save')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-        ],
       ),
     );
 
-    if (ok == true) {
-      await ref.read(adminRepositoryProvider).updateVehicle(v['id'] as int, {
-        'insuranceExpiry': insCtrl.text.trim(),
-        'fitnessExpiry': fcCtrl.text.trim(),
-        'rcExpiry': rcCtrl.text.trim(),
-        'permitExpiry': permitCtrl.text.trim(),
-        'pucExpiry': pucCtrl.text.trim(),
-      });
+    final payload = {
+      'category': category,
+      'modelName': modelCtrl.text.trim(),
+      'registrationNumber': regCtrl.text.trim().toUpperCase(),
+      'status': status,
+      'assignedDriverId': driverId,
+      'insuranceExpiry': insCtrl.text.trim().isEmpty ? null : insCtrl.text.trim(),
+      'fitnessExpiry': fcCtrl.text.trim().isEmpty ? null : fcCtrl.text.trim(),
+      'rcExpiry': rcCtrl.text.trim().isEmpty ? null : rcCtrl.text.trim(),
+      'permitExpiry': permitCtrl.text.trim().isEmpty ? null : permitCtrl.text.trim(),
+      'pucExpiry': pucCtrl.text.trim().isEmpty ? null : pucCtrl.text.trim(),
+    };
+    modelCtrl.dispose();
+    regCtrl.dispose();
+    insCtrl.dispose();
+    fcCtrl.dispose();
+    rcCtrl.dispose();
+    permitCtrl.dispose();
+    pucCtrl.dispose();
+
+    if (ok == 'delete' && isEdit) {
+      await ref.read(adminRepositoryProvider).deleteVehicle(v['id'] as int);
+      _loadAll();
+    } else if (ok == 'save') {
+      if (isEdit) {
+        await ref.read(adminRepositoryProvider).updateVehicle(v['id'] as int, payload);
+      } else {
+        await ref.read(adminRepositoryProvider).createVehicle(payload);
+      }
       _loadAll();
     }
   }
@@ -427,6 +524,15 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
                         ? ListView(
                             padding: const EdgeInsets.all(12),
                             children: [
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: FilledButton.icon(
+                                  onPressed: () => _openEditVehicleDialog(),
+                                  icon: const Icon(Icons.add_circle_outline, size: 16),
+                                  label: const Text('Add Vehicle'),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
                               if ((expiredCount as num) > 0 || (soonCount as num) > 0)
                                 Card(
                                   color: const Color(0xFFFEF2F2),
@@ -476,11 +582,27 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          (p['name'] ?? '').toString(),
-                                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                (p['name'] ?? '').toString(),
+                                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+                                              ),
+                                            ),
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Text('Active', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                                Switch(
+                                                  value: p['isActive'] != false,
+                                                  onChanged: (val) => setState(() => _pricing[idx]['isActive'] = val),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
                                         ),
-                                        const SizedBox(height: 10),
+                                        const SizedBox(height: 8),
                                         Row(
                                           children: [
                                             _numField('One-Way ₹/km', p['onewayRate'], (v) => _pricing[idx]['onewayRate'] = v),
@@ -493,11 +615,29 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
                                         const SizedBox(height: 8),
                                         Row(
                                           children: [
+                                            _numField('Min 1Way km', p['minOnewayKm'], (v) => _pricing[idx]['minOnewayKm'] = v.round()),
+                                            const SizedBox(width: 8),
+                                            _numField('Min Rnd km', p['minRoundtripKm'], (v) => _pricing[idx]['minRoundtripKm'] = v.round()),
+                                            const SizedBox(width: 8),
+                                            _numField('400km+ Bata', p['over400Allowance'], (v) => _pricing[idx]['over400Allowance'] = v),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          children: [
                                             _numField('Default Toll', p['defaultToll'], (v) => _pricing[idx]['defaultToll'] = v),
                                             const SizedBox(width: 8),
-                                            _numField('Permit ₹', p['defaultPermit'], (v) => _pricing[idx]['defaultPermit'] = v),
+                                            _numField('Parking ₹', p['defaultParking'], (v) => _pricing[idx]['defaultParking'] = v),
                                             const SizedBox(width: 8),
+                                            _numField('Permit ₹', p['defaultPermit'], (v) => _pricing[idx]['defaultPermit'] = v),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          children: [
                                             _numField('Hill ₹', p['hillStationSurcharge'], (v) => _pricing[idx]['hillStationSurcharge'] = v),
+                                            const SizedBox(width: 8),
+                                            _numField('Waiting ₹/hr', p['waitingChargePerHour'], (v) => _pricing[idx]['waitingChargePerHour'] = v),
                                           ],
                                         ),
                                       ],

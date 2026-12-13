@@ -193,6 +193,39 @@ class AdminRepository {
     final res = await _dio.patch(ApiConfig.adminSettings, data: payload);
     return Map<String, dynamic>.from(res.data is Map ? res.data : {});
   }
+
+  Future<Map<String, dynamic>> deleteVehicle(int id) async {
+    final res = await _dio.delete(ApiConfig.adminVehicleDetail(id));
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> actAsDriver(Map<String, dynamic> payload) async {
+    final res = await _dio.post(ApiConfig.adminActAsDriver, data: payload);
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<List<Map<String, dynamic>>> fetchCustomers({String search = ''}) async {
+    final res = await _dio.get(
+      ApiConfig.adminCustomers,
+      queryParameters: {
+        if (search.trim().isNotEmpty) 'search': search.trim(),
+      },
+    );
+    final raw = res.data is Map ? res.data['customers'] : null;
+    if (raw is! List) return [];
+    return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> resetCustomerPassword(
+    int id,
+    String newPassword,
+  ) async {
+    final res = await _dio.post(
+      ApiConfig.adminCustomerResetPassword(id),
+      data: {'newPassword': newPassword},
+    );
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
 }
 
 final adminRepositoryProvider = Provider<AdminRepository>((ref) {

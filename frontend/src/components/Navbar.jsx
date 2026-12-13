@@ -42,15 +42,25 @@ export default function Navbar() {
       {/* Top Banner Ribbon */}
       <div className="fixed top-0 left-0 right-0 z-50 bg-primary text-primary-foreground h-10 flex items-center shadow-sm">
         <div className="container mx-auto px-4 flex justify-between items-center text-xs md:text-sm font-medium">
-          <a
-            href="tel:+916374070342"
-            onClick={() => trackAnalyticsEvent("phone_click", location.pathname, { source: "navbar_hotline" })}
-            className="flex min-w-0 items-center gap-2 hover:opacity-90 transition-opacity mx-auto sm:mx-0"
-          >
-            <Phone className="w-3.5 h-3.5 animate-pulse text-accent" />
-            <span className="hidden min-[380px]:inline">Call 24/7 Available:</span>
-            <span className="font-bold text-accent hover:underline whitespace-nowrap">+91 63740 70342</span>
-          </a>
+          <div className="flex items-center gap-2 sm:gap-3 mx-auto sm:mx-0">
+            <a
+              href="tel:+916374070342"
+              onClick={() => trackAnalyticsEvent("phone_click", location.pathname, { source: "navbar_hotline" })}
+              className="flex min-w-0 items-center gap-1.5 hover:opacity-90 transition-opacity"
+            >
+              <Phone className="w-3.5 h-3.5 animate-pulse text-accent" />
+              <span className="hidden min-[440px]:inline">24/7 Support:</span>
+              <span className="font-bold text-accent hover:underline whitespace-nowrap">+91 63740 70342</span>
+            </a>
+            <span className="text-primary-foreground/50">•</span>
+            <a
+              href="tel:+919025232453"
+              onClick={() => trackAnalyticsEvent("phone_click", location.pathname, { source: "navbar_support_alt" })}
+              className="font-bold text-accent hover:underline whitespace-nowrap"
+            >
+              +91 90252 32453
+            </a>
+          </div>
           <span className="hidden sm:inline text-primary-foreground/80">
             Premium Taxi Service • Pondicherry to Outstation & Beyond
           </span>

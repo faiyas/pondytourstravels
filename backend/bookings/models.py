@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from leads.models import Lead
 
@@ -57,6 +58,13 @@ class Driver(models.Model):
 
     rating = models.DecimalField(max_digits=3, decimal_places=1, default=4.9)
     total_trips = models.IntegerField(default=0)
+    linked_user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='driver_profile',
+    )
     last_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     last_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     last_heading = models.FloatField(default=0.0)
@@ -78,6 +86,7 @@ class Driver(models.Model):
 class Customer(models.Model):
     name = models.CharField(max_length=150)
     phone = models.CharField(max_length=30, unique=True)
+    email = models.EmailField(max_length=150, blank=True, null=True)
     password_hash = models.CharField(max_length=128)
     recovery_pin_hash = models.CharField(max_length=128, blank=True, null=True)
     is_phone_verified = models.BooleanField(default=False)

@@ -78,6 +78,7 @@ export default function BookingForm() {
   }, []);
 
   const [loading, setLoading] = useState(false);
+  const [fetchingGps, setFetchingGps] = useState(false);
   const [calculatingFare, setCalculatingFare] = useState(false);
   const [distance, setDistance] = useState("");
   const [estimatedFare, setEstimatedFare] = useState("");
@@ -199,6 +200,53 @@ export default function BookingForm() {
       setShowDropMenu(false);
     }
     toast.success(`${isPickup ? "Pickup" : "Drop"} location selected!`);
+  };
+
+  // Auto-fetch current GPS pickup location and reverse geocode
+  const handleUseCurrentLocation = () => {
+    if (!("geolocation" in navigator)) {
+      toast.error("Location is not supported on this browser.");
+      return;
+    }
+    setFetchingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude, longitude } = pos.coords;
+        let formattedAddress = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+        try {
+          const geoRes = await fetch(
+            `https://api.geoapify.com/v1/geocode/reverse?lat=${latitude}&lon=${longitude}&apiKey=${GEOAPIFY_API_KEY}`
+          );
+          const geoData = await geoRes.json();
+          if (geoData?.features?.[0]?.properties?.formatted) {
+            formattedAddress = geoData.features[0].properties.formatted;
+          }
+        } catch {
+          try {
+            const nomRes = await fetch(`/api/location/reverse/?lat=${latitude}&lon=${longitude}`);
+            const nomData = await nomRes.json();
+            if (nomData?.address) formattedAddress = nomData.address;
+          } catch {}
+        }
+        pickupCoords.current = { lat: latitude, lon: longitude };
+        setFormData((prev) => ({ ...prev, pickup: formattedAddress }));
+        setPickupSuggestions([]);
+        setShowPickupMenu(false);
+        setDistance("");
+        setEstimatedFare("");
+        setFetchingGps(false);
+        toast.success("Current pickup location detected!");
+      },
+      (err) => {
+        setFetchingGps(false);
+        toast.error(
+          err.code === 1
+            ? "Please allow location access to auto-detect your pickup."
+            : "Could not detect current GPS location."
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   };
 
   // Helper to geocode string if coordinates are not set
@@ -703,10 +751,20 @@ ${formData.requirements ? `Special Requirements: ${formData.requirements}` : ""}
                         type="text"
                         value={formData.pickup}
                         onChange={(e) => handleInputChange("pickup", e.target.value)}
-                        placeholder="Enter pickup city or location..."
-                        className="w-full pl-11 pr-4 py-2.5 sm:py-3.5 bg-background border border-border rounded-xl text-foreground font-semibold placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition-all"
+                        placeholder="Enter pickup city or use GPS..."
+                        className="w-full pl-11 pr-24 py-2.5 sm:py-3.5 bg-background border border-border rounded-xl text-foreground font-semibold placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition-all"
                         required
                       />
+                      <button
+                        type="button"
+                        onClick={handleUseCurrentLocation}
+                        disabled={fetchingGps}
+                        title="Auto-detect my current pickup location"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary text-[11px] font-black flex items-center gap-1 transition-colors"
+                      >
+                        <Navigation className={`w-3.5 h-3.5 ${fetchingGps ? "animate-spin" : ""}`} />
+                        <span>{fetchingGps ? "GPS..." : "Use GPS"}</span>
+                      </button>
                     </div>
 
                     {/* Suggestions list */}

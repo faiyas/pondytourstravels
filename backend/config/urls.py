@@ -18,6 +18,9 @@ from config.admin_api import (
     admin_driver_detail,
     admin_driver_ai_verify,
     admin_drivers_locations,
+    admin_act_as_driver,
+    admin_customers_manage,
+    admin_customer_reset_password,
     admin_vehicles_manage,
     admin_vehicle_detail,
     admin_reports_data,
@@ -26,6 +29,8 @@ from config.admin_api import (
 )
 
 from bookings.driver_auth_api import (
+    unified_login,
+    reverse_geocode_location,
     driver_register,
     driver_login,
     driver_reset_password,
@@ -38,6 +43,7 @@ from bookings.driver_auth_api import (
     customer_register,
     customer_login,
     customer_reset_password,
+    customer_profile_manage,
     customer_bookings_list,
     customer_cancel_booking,
     customer_submit_feedback,
@@ -56,9 +62,14 @@ urlpatterns = [
     path('api/leads/<int:lead_id>/whatsapp-click/', track_whatsapp_click, name='track_whatsapp_click'),
     path('api/pricing/', get_pricing_matrix, name='pricing_matrix'),
     path('api/analytics/track/', track_event, name='track_event'),
+    path('api/location/reverse/', reverse_geocode_location, name='reverse_geocode_location'),
 
-    # React Admin Dashboard Endpoints
+    # Unified Single Login + Admin Endpoints
+    path('api/auth/unified-login/', unified_login, name='unified_login'),
     path('api/auth/login/', admin_login, name='admin_login'),
+    path('api/admin/act-as-driver/', admin_act_as_driver, name='admin_act_as_driver'),
+    path('api/admin/customers/', admin_customers_manage, name='admin_customers_manage'),
+    path('api/admin/customers/<int:pk>/reset-password/', admin_customer_reset_password, name='admin_customer_reset_password'),
     path('api/admin/stats/', admin_stats, name='admin_stats'),
     path('api/admin/leads/', admin_leads_list, name='admin_leads_list'),
     path('api/admin/leads/<int:pk>/', admin_lead_update, name='admin_lead_update'),
@@ -93,6 +104,7 @@ urlpatterns = [
     path('api/customer/register/', customer_register, name='customer_register'),
     path('api/customer/login/', customer_login, name='customer_login'),
     path('api/customer/reset-password/', customer_reset_password, name='customer_reset_password'),
+    path('api/customer/profile/', customer_profile_manage, name='customer_profile_manage'),
     path('api/customer/bookings/', customer_bookings_list, name='customer_bookings_list'),
     path('api/customer/bookings/<int:pk>/cancel/', customer_cancel_booking, name='customer_cancel_booking'),
     path('api/customer/bookings/<int:pk>/feedback/', customer_submit_feedback, name='customer_submit_feedback'),

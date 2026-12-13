@@ -20,6 +20,12 @@ export default function ContactPage() {
       href: "tel:+916374070342",
     },
     {
+      icon: Phone,
+      title: "Support Desk",
+      detail: "+91 90252 32453",
+      href: "tel:+919025232453",
+    },
+    {
       icon: MessageCircle,
       title: "WhatsApp Booking",
       detail: "Chat with dispatch",

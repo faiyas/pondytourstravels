@@ -165,8 +165,17 @@ class _DriverDutiesScreenState extends ConsumerState<DriverDutiesScreen> {
   @override
   Widget build(BuildContext context) {
     final loc = ref.watch(driverLocationProvider);
+    final completedTrips =
+        _duties.where((d) => (d['status'] ?? '').toString() == 'completed').toList();
+    final totalBase = completedTrips.fold<int>(
+        0, (sum, d) => sum + roundInr(d['baseFare']));
+    final totalBata = completedTrips.fold<int>(
+        0, (sum, d) => sum + roundInr(d['driverAllowance']));
+    final totalReimb = completedTrips.fold<int>(
+        0, (sum, d) => sum + roundInr(d['tollCharges']) + roundInr(d['otherCharges']));
     final shown = _duties.where((d) {
       final s = (d['status'] ?? '').toString();
+      if (_filter == 'all') return true;
       return _filter == 'completed' ? s == 'completed' : s != 'completed';
     }).toList();
 
@@ -234,10 +243,27 @@ class _DriverDutiesScreenState extends ConsumerState<DriverDutiesScreen> {
               ),
             ),
           const SizedBox(height: 8),
+          Card(
+            color: const Color(0xFFEFF6FF),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _summaryCell('Completed', '${completedTrips.length} Trips'),
+                  _summaryCell('Base Fare', formatInr(totalBase)),
+                  _summaryCell('Bata', formatInr(totalBata)),
+                  _summaryCell('Toll + Other', formatInr(totalReimb)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           SegmentedButton<String>(
             segments: const [
-              ButtonSegment(value: 'active', label: Text('Active & Assigned')),
-              ButtonSegment(value: 'completed', label: Text('Completed Trips')),
+              ButtonSegment(value: 'active', label: Text('Active')),
+              ButtonSegment(value: 'completed', label: Text('Completed')),
+              ButtonSegment(value: 'all', label: Text('All')),
             ],
             selected: {_filter},
             onSelectionChanged: (s) => setState(() => _filter = s.first),
@@ -285,6 +311,42 @@ class _DriverDutiesScreenState extends ConsumerState<DriverDutiesScreen> {
                         '${d['travelDate']} at ${d['preferredTime']} • ${d['vehicleType']?.toString().toUpperCase()}',
                         style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
                       ),
+                      if ((d['optionalStops'] ?? '').toString().trim().isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          'Stops: ${d['optionalStops']}',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                        ),
+                      ],
+                      if ((d['returnDate'] ?? '').toString().trim().isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          'Return: ${d['returnDate']} ${(d['returnTime'] ?? '').toString()}',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                        ),
+                      ],
+                      if ((d['passengerCount'] != null && (d['passengerCount'] as num) > 0) ||
+                          (d['luggageInfo'] ?? '').toString().trim().isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          'Pax: ${d['passengerCount'] ?? '-'} • Luggage: ${(d['luggageInfo'] ?? '-').toString()}',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                        ),
+                      ],
+                      if ((d['adminNotes'] ?? '').toString().trim().isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFFBEB),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            'Dispatch Note: ${d['adminNotes']}',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
+                          ),
+                        ),
+                      ],
                       const Divider(height: 18),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -371,6 +433,24 @@ class _DriverDutiesScreenState extends ConsumerState<DriverDutiesScreen> {
             }),
         ],
       ),
+    );
+  }
+
+  Widget _summaryCell(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+              fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+        ),
+        Text(
+          value,
+          style: const TextStyle(
+              fontSize: 12, fontWeight: FontWeight.w900, color: AppTheme.primary),
+        ),
+      ],
     );
   }
 }

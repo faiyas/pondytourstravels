@@ -160,6 +160,12 @@ export default function RouteLandingPage() {
                 >
                   Call +91 63740 70342
                 </a>
+                <a
+                  href="tel:+919025232453"
+                  className="inline-flex items-center justify-center rounded-lg border border-border px-6 py-3.5 text-sm font-black text-foreground hover:border-primary"
+                >
+                  Support +91 90252 32453
+                </a>
               </div>
             </div>
 

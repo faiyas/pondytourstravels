@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/config/app_theme.dart';
@@ -52,6 +55,77 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
+  List<Map<String, dynamic>> _parseCsvRides(String rawCsv) {
+    final lines = const LineSplitter()
+        .convert(rawCsv)
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.length < 2) return [];
+    final headers = lines.first
+        .split(',')
+        .map((h) => h.trim().replaceAll('"', '').toLowerCase())
+        .toList();
+    final rides = <Map<String, dynamic>>[];
+    for (var i = 1; i < lines.length; i++) {
+      final cols = lines[i].split(',').map((c) => c.trim().replaceAll('"', '')).toList();
+      final rowMap = <String, String>{};
+      for (var c = 0; c < headers.length && c < cols.length; c++) {
+        rowMap[headers[c]] = cols[c];
+      }
+      final pickup = rowMap['pickup'] ?? rowMap['from'] ?? (cols.isNotEmpty ? cols[0] : '');
+      final drop = rowMap['drop'] ?? rowMap['to'] ?? (cols.length > 1 ? cols[1] : '');
+      if (pickup.isEmpty || drop.isEmpty) continue;
+      rides.add({
+        'source': rowMap['source'] ?? 'b2b_agent',
+        'externalBookingRef': rowMap['externalbookingref'] ?? rowMap['ref'] ?? '',
+        'customerName': rowMap['customername'] ?? rowMap['name'] ?? 'Partner Guest',
+        'customerPhone': rowMap['customerphone'] ?? rowMap['phone'] ?? '',
+        'pickup': pickup,
+        'drop': drop,
+        'travelDate': rowMap['traveldate'] ?? rowMap['date'] ?? '',
+        'preferredTime': rowMap['preferredtime'] ?? rowMap['time'] ?? '06:00 AM',
+        'vehicleType': rowMap['vehicletype'] ?? rowMap['vehicle'] ?? 'sedan',
+        'tripType': rowMap['triptype'] ?? 'oneway',
+        'baseFare': int.tryParse(rowMap['basefare'] ?? rowMap['fare'] ?? '') ?? 0,
+        'driverAllowance': int.tryParse(rowMap['driverallowance'] ?? rowMap['bata'] ?? '') ?? 0,
+        'tollCharges': int.tryParse(rowMap['tollcharges'] ?? rowMap['toll'] ?? '') ?? 0,
+      });
+    }
+    return rides;
+  }
+
+  Future<void> _importCsvFile() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['csv'],
+    );
+    final path = files.isNotEmpty ? files.first.path : null;
+    if (path == null) return;
+    final content = await File(path).readAsString();
+    final rides = _parseCsvRides(content);
+    if (!mounted) return;
+    if (rides.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No valid CSV rows found. Required headers: pickup,drop,...'),
+          backgroundColor: AppTheme.danger,
+        ),
+      );
+      return;
+    }
+    final res = await ref.read(adminRepositoryProvider).importPartnerBookings({'rides': rides});
+    if (!mounted) return;
+    final count = res['importedCount'] ?? rides.length;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Imported $count partner rides from CSV!'),
+        backgroundColor: AppTheme.success,
+      ),
+    );
+    _loadAll();
+  }
+
   Future<void> _openPartnerImportSheet() async {
     final rawCtrl = TextEditingController();
     final pickupCtrl = TextEditingController();
@@ -84,9 +158,22 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Import / Add Partner Ride',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Import / Add Partner Ride',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await _importCsvFile();
+                      },
+                      icon: const Icon(Icons.upload_file, size: 16),
+                      label: const Text('Batch CSV', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -234,7 +321,20 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
     final bataCtrl = TextEditingController(text: roundInr(b['driverAllowance']).toString());
     final tollCtrl = TextEditingController(text: roundInr(b['tollCharges']).toString());
     final otherCtrl = TextEditingController(text: roundInr(b['otherCharges']).toString());
+    final otherNoteCtrl = TextEditingController(text: (b['otherChargesNote'] ?? '').toString());
     final advCtrl = TextEditingController(text: roundInr(b['advancePaid']).toString());
+    final adminNotesCtrl = TextEditingController(text: (b['adminNotes'] ?? '').toString());
+    final cancelReasonCtrl = TextEditingController(text: (b['cancellationReason'] ?? '').toString());
+
+    final sortedDrivers = List<Map<String, dynamic>>.from(
+      _drivers.where((d) => d['documentsApproved'] == true),
+    )..sort((a, dB) {
+        final aOwner = a['isOwnerDriver'] == true ? 0 : 1;
+        final bOwner = dB['isOwnerDriver'] == true ? 0 : 1;
+        return aOwner.compareTo(bOwner);
+      });
+    final historyRaw = b['statusHistory'];
+    final historyList = historyRaw is List ? historyRaw : const [];
 
     await showModalBottomSheet(
       context: context,
@@ -257,18 +357,22 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 10),
-                if (_drivers.isNotEmpty)
+                if (sortedDrivers.isNotEmpty)
                   DropdownButtonFormField<int>(
                     decoration: const InputDecoration(labelText: 'Quick Select Approved Driver'),
-                    items: _drivers
-                        .where((d) => d['documentsApproved'] == true)
+                    items: sortedDrivers
                         .map((d) => DropdownMenuItem<int>(
                               value: d['id'] as int,
-                              child: Text('${d['name']} (${d['vehicleNumber'] ?? 'No Cab'})'),
+                              child: Text(
+                                d['isOwnerDriver'] == true
+                                    ? 'Myself (Owner-Driver) • ${d['vehicleNumber'] ?? 'No Cab'}'
+                                    : '${d['name']} (${d['vehicleNumber'] ?? 'No Cab'})',
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ))
                         .toList(),
                     onChanged: (id) {
-                      final drv = _drivers.firstWhere((d) => d['id'] == id);
+                      final drv = sortedDrivers.firstWhere((d) => d['id'] == id);
                       setModalState(() {
                         driverNameCtrl.text = (drv['name'] ?? '').toString();
                         driverPhoneCtrl.text = (drv['phone'] ?? '').toString();
@@ -320,6 +424,30 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
                     Expanded(child: TextField(controller: advCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Advance (₹)'))),
                   ],
                 ),
+                const SizedBox(height: 8),
+                TextField(controller: otherNoteCtrl, decoration: const InputDecoration(labelText: 'Other Charges Note (Parking / Permit)')),
+                const SizedBox(height: 8),
+                TextField(controller: adminNotesCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Admin / Dispatch Notes')),
+                if (status == 'cancelled') ...[
+                  const SizedBox(height: 8),
+                  TextField(controller: cancelReasonCtrl, decoration: const InputDecoration(labelText: 'Cancellation Reason')),
+                ],
+                if (historyList.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text('Status History (${historyList.length})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    children: historyList.take(8).map((h) {
+                      final entry = h is Map ? h : {};
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('${entry['status'] ?? ''} • ${entry['note'] ?? ''}', style: const TextStyle(fontSize: 11)),
+                        subtitle: Text('${entry['timestamp'] ?? ''}', style: const TextStyle(fontSize: 10)),
+                      );
+                    }).toList(),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 FilledButton(
                   onPressed: () async {
@@ -333,7 +461,11 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
                         'driverAllowance': int.tryParse(bataCtrl.text) ?? 0,
                         'tollCharges': int.tryParse(tollCtrl.text) ?? 0,
                         'otherCharges': int.tryParse(otherCtrl.text) ?? 0,
+                        'otherChargesNote': otherNoteCtrl.text.trim(),
                         'advancePaid': int.tryParse(advCtrl.text) ?? 0,
+                        'adminNotes': adminNotesCtrl.text.trim(),
+                        if (status == 'cancelled')
+                          'cancellationReason': cancelReasonCtrl.text.trim(),
                         'force': force,
                       });
                     }
@@ -497,6 +629,17 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
                                           child: const Text('Assign / Edit'),
                                         ),
                                       ),
+                                      if ((b['customerPhone'] ?? '').toString().isNotEmpty) ...[
+                                        const SizedBox(width: 6),
+                                        IconButton.filledTonal(
+                                          onPressed: () => launchWhatsAppMessage(
+                                            b['customerPhone']?.toString(),
+                                            'Booking Confirmed (${b['bookingId']}): ${b['pickup']} -> ${b['drop']} on ${b['travelDate']} ${b['preferredTime']}. Driver: ${b['driverName'] ?? 'Assigned soon'} (${b['driverPhone'] ?? '-'}), Cab: ${b['vehicleNumber'] ?? '-'}. Balance: ${formatInr(b['balanceAmount'])}',
+                                          ),
+                                          icon: const Icon(Icons.chat_outlined, size: 18),
+                                          tooltip: 'Send Voucher to Customer WA',
+                                        ),
+                                      ],
                                       if (b['driverPhone'] != null &&
                                           b['driverPhone'].toString().isNotEmpty) ...[
                                         const SizedBox(width: 8),
@@ -522,29 +665,94 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
                         itemCount: _leads.length,
                         itemBuilder: (ctx, i) {
                           final l = _leads[i];
+                          final leadStatus = (l['status'] ?? 'enquiry').toString();
                           return Card(
                             margin: const EdgeInsets.only(bottom: 10),
-                            child: ListTile(
-                              title: Text(
-                                '${l['customerName']} • ${formatInr(l['estimatedFare'])}',
-                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${l['customerName']} • ${formatInr(l['estimatedFare'])}',
+                                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
+                                        ),
+                                      ),
+                                      StatusBadge(label: leadStatus),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '${l['pickup']} ➔ ${l['drop']} (${l['travelDate']}) • ${(l['source'] ?? 'website').toString().toUpperCase()}',
+                                    style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      IconButton.filledTonal(
+                                        onPressed: () => launchPhoneCall(l['customerPhone']?.toString()),
+                                        icon: const Icon(Icons.call, size: 16),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      IconButton.filledTonal(
+                                        onPressed: () => launchWhatsAppMessage(
+                                          l['customerPhone']?.toString(),
+                                          'Hello ${l['customerName']}, greeting from Pondy Tours & Travels regarding your cab enquiry ${l['pickup']} -> ${l['drop']} on ${l['travelDate']}.',
+                                        ),
+                                        icon: const Icon(Icons.chat, size: 16),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      if (leadStatus != 'converted')
+                                        Expanded(
+                                          child: DropdownButtonFormField<String>(
+                                            initialValue: [
+                                              'enquiry',
+                                              'whatsapp_clicked',
+                                              'contacted',
+                                              'quotation_sent',
+                                              'lost',
+                                            ].contains(leadStatus)
+                                                ? leadStatus
+                                                : 'enquiry',
+                                            isDense: true,
+                                            decoration: const InputDecoration(
+                                              isDense: true,
+                                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                            ),
+                                            items: const [
+                                              DropdownMenuItem(value: 'enquiry', child: Text('Enquiry', style: TextStyle(fontSize: 11))),
+                                              DropdownMenuItem(value: 'whatsapp_clicked', child: Text('WA Clicked', style: TextStyle(fontSize: 11))),
+                                              DropdownMenuItem(value: 'contacted', child: Text('Contacted', style: TextStyle(fontSize: 11))),
+                                              DropdownMenuItem(value: 'quotation_sent', child: Text('Quoted', style: TextStyle(fontSize: 11))),
+                                              DropdownMenuItem(value: 'lost', child: Text('Lost', style: TextStyle(fontSize: 11))),
+                                            ],
+                                            onChanged: (v) async {
+                                              if (v == null) return;
+                                              await ref.read(adminRepositoryProvider).updateLeadStatus(l['id'] as int, v);
+                                              _loadAll();
+                                            },
+                                          ),
+                                        )
+                                      else
+                                        const Spacer(),
+                                      if (leadStatus != 'converted') ...[
+                                        const SizedBox(width: 8),
+                                        FilledButton(
+                                          onPressed: () async {
+                                            await ref.read(adminRepositoryProvider).convertLead(l['id'] as int);
+                                            _loadAll();
+                                          },
+                                          child: const Text('Confirm'),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ],
                               ),
-                              subtitle: Text(
-                                '${l['pickup']} ➔ ${l['drop']}\n${l['travelDate']} • ${(l['source'] ?? 'website').toString().toUpperCase()}',
-                                style: const TextStyle(fontSize: 11),
-                              ),
-                              isThreeLine: true,
-                              trailing: l['status'] != 'converted'
-                                  ? FilledButton(
-                                      onPressed: () async {
-                                        await ref
-                                            .read(adminRepositoryProvider)
-                                            .convertLead(l['id'] as int);
-                                        _loadAll();
-                                      },
-                                      child: const Text('Confirm'),
-                                    )
-                                  : StatusBadge(label: (l['status'] ?? '').toString()),
                             ),
                           );
                         },

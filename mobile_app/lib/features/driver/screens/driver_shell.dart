@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/config/app_theme.dart';
 import '../../../core/network/session_manager.dart';
+import '../../../core/widgets/splash_screen.dart';
 import '../services/driver_location_service.dart';
 import 'driver_duties_screen.dart';
 import 'driver_kyc_screen.dart';
@@ -42,6 +43,11 @@ class _DriverShellState extends ConsumerState<DriverShell> with WidgetsBindingOb
     super.dispose();
   }
 
+  Future<void> _returnToAdmin() async {
+    await ref.read(driverLocationProvider.notifier).pauseTracking(markOffline: true);
+    await ref.read(sessionProvider.notifier).switchToAdminMode();
+  }
+
   Future<void> _logout() async {
     await ref.read(driverLocationProvider.notifier).pauseTracking(markOffline: true);
     await ref.read(sessionProvider.notifier).clearSession();
@@ -54,21 +60,49 @@ class _DriverShellState extends ConsumerState<DriverShell> with WidgetsBindingOb
 
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        titleSpacing: 12,
+        title: Row(
           children: [
-            const Text('Pondy RideCircle Driver', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
-            Text(
-              'Hi, ${session.displayName} • ${loc.isTracking ? "GPS Live" : "GPS Offline"}',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: loc.isTracking ? AppTheme.success : AppTheme.danger,
+            const BrandLogo(size: 34),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Pondy RideCircle Driver',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    'Hi, ${session.displayName} • ${loc.isTracking ? "GPS Live" : "GPS Offline"}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: loc.isTracking ? AppTheme.success : AppTheme.danger,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
             ),
           ],
         ),
         actions: [
+          if (session.hasAdminBacking)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: FilledButton.tonalIcon(
+                onPressed: _returnToAdmin,
+                icon: const Icon(Icons.admin_panel_settings, size: 16),
+                label: const Text('Admin', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ),
           IconButton(
             onPressed: _logout,
             icon: const Icon(Icons.logout_rounded),

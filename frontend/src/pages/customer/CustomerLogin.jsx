@@ -1,6 +1,15 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { customerLogin, customerResetPassword, setCustomerSession } from "../../api";
+import {
+  customerLogin,
+  customerResetPassword,
+  setCustomerSession,
+  isCustomerLoggedIn,
+  fetchCustomerProfile,
+  updateCustomerProfile,
+  deleteCustomerAccount,
+  clearCustomerSession,
+} from "../../api";
 import { toast } from "sonner";
 import { 
   ShieldCheck, 
@@ -12,7 +21,11 @@ import {
   HelpCircle, 
   MessageCircle, 
   X,
-  Car
+  Car,
+  User,
+  Mail,
+  Trash2,
+  LogOut
 } from "lucide-react";
 
 export default function CustomerLogin() {
@@ -30,6 +43,57 @@ export default function CustomerLogin() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetting, setResetting] = useState(false);
+
+  // Logged-in Profile & Delete Account State
+  const [loggedIn, setLoggedIn] = useState(() => isCustomerLoggedIn());
+  const [profile, setProfile] = useState({ name: "", phone: "", email: "" });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    fetchCustomerProfile().then((res) => {
+      if (res?.success && res.customer) {
+        setProfile({
+          name: res.customer.name || "",
+          phone: (res.customer.phone || "").replace(/[^0-9]/g, "").slice(-10),
+          email: res.customer.email || "",
+        });
+      }
+    });
+  }, [loggedIn]);
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    const res = await updateCustomerProfile(profile);
+    if (res?.success && res.customer) {
+      setCustomerSession(localStorage.getItem("pondy_customer_token"), res.customer);
+      toast.success("Profile updated!");
+    } else {
+      toast.error(res?.error || "Failed to update profile");
+    }
+    setSavingProfile(false);
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!window.confirm("Permanently delete your customer account? This cannot be undone.")) return;
+    setDeletingAccount(true);
+    const res = await deleteCustomerAccount({
+      password: deletePassword,
+      confirm: !deletePassword,
+    });
+    if (res?.success) {
+      clearCustomerSession();
+      setLoggedIn(false);
+      setDeletePassword("");
+      toast.success("Your account has been permanently deleted.");
+    } else {
+      toast.error(res?.error || "Could not delete account");
+    }
+    setDeletingAccount(false);
+  };
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -101,20 +165,122 @@ export default function CustomerLogin() {
       {/* Brand Header */}
       <div className="mb-6 text-center max-w-sm w-full">
         <Link to="/" className="inline-flex items-center gap-2 mb-2 group">
-          <div className="w-10 h-10 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center group-hover:scale-105 transition-transform">
-            <Car className="w-5 h-5 text-primary" />
-          </div>
+          <img
+            src="/images/logo/light.png?v=2"
+            alt="Pondy Tours Logo"
+            className="w-10 h-10 rounded-full object-cover shadow-sm group-hover:scale-105 transition-transform"
+          />
           <span className="text-xl font-black tracking-tight text-foreground uppercase">
             Pondy Tours <span className="text-primary font-bold text-xs px-2 py-0.5 bg-primary/10 rounded-full">Customer</span>
           </span>
         </Link>
         <p className="text-xs text-muted-foreground font-medium">
-          Access your bookings, track driver assignments, and download vouchers
+          Access your bookings, track driver assignments, manage your profile & account
         </p>
       </div>
 
-      {/* Login Card */}
-      <div className="bg-card border border-border rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-card animate-fade-in">
+      {/* Signed-In Customer Profile Card (Edit Name, Mobile, Email & Delete Account) */}
+      {loggedIn ? (
+        <div className="bg-card border border-border rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-card animate-fade-in space-y-5">
+          <div className="flex items-center justify-between pb-3 border-b border-border/80">
+            <div>
+              <h2 className="text-lg font-black text-foreground">My Customer Profile</h2>
+              <p className="text-xs text-muted-foreground">Update Name, Mobile, Email or Delete Account</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                clearCustomerSession();
+                setLoggedIn(false);
+              }}
+              className="px-3 py-1.5 rounded-xl border border-border text-xs font-bold text-muted-foreground hover:text-foreground flex items-center gap-1"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Logout</span>
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveProfile} className="space-y-3">
+            <div>
+              <label className="block text-xs font-black uppercase text-muted-foreground mb-1">Full Name</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  required
+                  value={profile.name}
+                  onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                  className="w-full pl-3.5 pr-9 py-2.5 bg-background border border-border rounded-xl text-sm font-bold"
+                />
+                <User className="w-4 h-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-black uppercase text-muted-foreground mb-1">Mobile Number</label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground">+91</span>
+                <input
+                  type="tel"
+                  required
+                  maxLength={12}
+                  value={profile.phone}
+                  onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                  className="w-full pl-12 pr-9 py-2.5 bg-background border border-border rounded-xl text-sm font-bold"
+                />
+                <Phone className="w-4 h-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-black uppercase text-muted-foreground mb-1">Email Address</label>
+              <div className="relative">
+                <input
+                  type="email"
+                  placeholder="yourname@example.com"
+                  value={profile.email}
+                  onChange={(e) => setProfile({ ...profile, email: e.target.value })}
+                  className="w-full pl-3.5 pr-9 py-2.5 bg-background border border-border rounded-xl text-sm font-bold"
+                />
+                <Mail className="w-4 h-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="w-full py-2.5 rounded-xl bg-primary hover:bg-primary/95 text-primary-foreground font-black text-xs shadow"
+            >
+              {savingProfile ? "Saving..." : "Update Profile"}
+            </button>
+          </form>
+
+          <Link
+            to="/customer/dashboard"
+            className="w-full py-2.5 rounded-xl border border-border hover:bg-muted text-foreground font-black text-xs flex items-center justify-center gap-1.5"
+          >
+            <span>Go to My Bookings Dashboard</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+
+          <div className="pt-3 border-t border-destructive/20 space-y-2">
+            <p className="text-[11px] font-black uppercase text-destructive">Danger Zone • Delete Account</p>
+            <input
+              type="password"
+              placeholder="Confirm current password (optional if signed in)"
+              value={deletePassword}
+              onChange={(e) => setDeletePassword(e.target.value)}
+              className="w-full px-3 py-2 bg-background border border-destructive/30 rounded-xl text-xs font-semibold"
+            />
+            <button
+              type="button"
+              disabled={deletingAccount}
+              onClick={handleDeleteAccount}
+              className="w-full py-2 rounded-xl bg-destructive/10 hover:bg-destructive text-destructive hover:text-white font-black text-xs flex items-center justify-center gap-1.5 transition-colors border border-destructive/30"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{deletingAccount ? "Deleting Account..." : "Delete My Account Permanently"}</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-card border border-border rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-card animate-fade-in">
         <div className="mb-5 pb-4 border-b border-border/80">
           <h2 className="text-xl font-black text-foreground">Customer Login</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
@@ -207,7 +373,8 @@ export default function CustomerLogin() {
             </Link>
           </p>
         </div>
-      </div>
+        </div>
+      )}
 
       {/* Secure Password Reset Modal */}
       {resetModalOpen && (
@@ -360,17 +527,33 @@ export default function CustomerLogin() {
               </div>
             </form>
 
-            <div className="mt-4 pt-3 border-t border-border/70 text-center">
-              <p className="text-[11px] text-muted-foreground mb-1.5">
-                Don't remember your PIN or password?
+            <div className="mt-4 pt-3 border-t border-border/70 text-center space-y-2">
+              <p className="text-[11px] font-bold text-muted-foreground">
+                Forgot your PIN or password? Ask our 24/7 Support Team to reset it:
               </p>
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href="tel:+916374070342"
+                  className="py-2 px-2.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary font-black text-xs flex items-center justify-center gap-1 border border-primary/20"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>+91 63740 70342</span>
+                </a>
+                <a
+                  href="tel:+919025232453"
+                  className="py-2 px-2.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary font-black text-xs flex items-center justify-center gap-1 border border-primary/20"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>+91 90252 32453</span>
+                </a>
+              </div>
               <button
                 type="button"
                 onClick={openWhatsAppAssistance}
                 className="w-full py-2 px-3 rounded-xl bg-green-600/10 hover:bg-green-600/20 text-green-700 dark:text-green-400 font-bold text-xs flex items-center justify-center gap-1.5 border border-green-600/20"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
-                <span>Contact Dispatch Desk on WhatsApp</span>
+                <span>WhatsApp Support to Reset Password</span>
               </button>
             </div>
           </div>

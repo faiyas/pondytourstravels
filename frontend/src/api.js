@@ -840,6 +840,67 @@ export async function trackCustomerDriverLocation(bookingId) {
   }
 }
 
+export async function fetchCustomerProfile() {
+  try {
+    const res = await fetch(`${API_BASE}/api/customer/profile/`, {
+      headers: getCustomerAuthHeaders(),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function updateCustomerProfile(payload) {
+  try {
+    const res = await fetch(`${API_BASE}/api/customer/profile/`, {
+      method: "PATCH",
+      headers: getCustomerAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function deleteCustomerAccount(payload) {
+  try {
+    const res = await fetch(`${API_BASE}/api/customer/profile/`, {
+      method: "DELETE",
+      headers: getCustomerAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function fetchAdminCustomers(search = "") {
+  try {
+    const url = new URL(`${API_BASE}/api/admin/customers/`, window.location.origin);
+    if (search) url.searchParams.set("search", search);
+    const res = await fetch(url.toString(), { headers: getAuthHeaders() });
+    return await res.json();
+  } catch (err) {
+    return { success: false, customers: [], error: err.message };
+  }
+}
+
+export async function resetAdminCustomerPassword(customerId, newPassword) {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/customers/${customerId}/reset-password/`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ newPassword }),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
 
 
 

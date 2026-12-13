@@ -1,12 +1,16 @@
+import json
 import re
 import secrets
 import datetime
+import urllib.request
+from django.contrib.auth import authenticate
 from django.utils import timezone
 from django.contrib.auth.hashers import make_password, check_password
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.authtoken.models import Token
 
 from .models import Driver, Vehicle, Booking, Customer
 from .nvidia_ai_verifier import run_ai_verification_async
@@ -601,6 +605,7 @@ def customer_register(request):
     customer = Customer.objects.create(
         name=name,
         phone=formatted_phone,
+        email=(data.get('email') or '').strip() or None,
         password_hash=make_password(password),
         recovery_pin_hash=make_password(recovery_pin) if recovery_pin else None,
         is_phone_verified=False,
@@ -615,6 +620,7 @@ def customer_register(request):
             'id': customer.id,
             'name': customer.name,
             'phone': customer.phone,
+            'email': customer.email,
         },
         'message': 'Account created successfully!'
     }, status=status.HTTP_201_CREATED)
@@ -649,6 +655,73 @@ def customer_login(request):
             'id': customer.id,
             'name': customer.name,
             'phone': customer.phone,
+            'email': customer.email,
+        }
+    })
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@permission_classes([AllowAny])
+def customer_profile_manage(request):
+    """
+    Retrieve, update (name, mobile, email), or permanently delete an authenticated customer account.
+    """
+    customer = get_authenticated_customer(request)
+    if not customer:
+        return Response({'success': False, 'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    if request.method == 'GET':
+        return Response({
+            'success': True,
+            'customer': {
+                'id': customer.id,
+                'name': customer.name,
+                'phone': customer.phone,
+                'email': customer.email,
+            }
+        })
+
+    if request.method == 'DELETE':
+        pwd = (request.data.get('password') or '').strip() if isinstance(request.data, dict) else ''
+        confirm_flag = bool(request.data.get('confirm')) if isinstance(request.data, dict) else False
+        if pwd:
+            if not check_password(pwd, customer.password_hash):
+                return Response({'success': False, 'error': 'Incorrect password.'}, status=status.HTTP_403_FORBIDDEN)
+        elif not confirm_flag:
+            return Response({'success': False, 'error': 'Please enter your password or confirm deletion.'}, status=status.HTTP_400_BAD_REQUEST)
+        customer.delete()
+        return Response({'success': True, 'message': 'Your customer account has been permanently deleted.'})
+
+    data = request.data or {}
+    if 'name' in data:
+        new_name = (data.get('name') or '').strip()
+        if len(new_name) < 2:
+            return Response({'success': False, 'error': 'Please enter a valid full name.'}, status=status.HTTP_400_BAD_REQUEST)
+        customer.name = new_name
+
+    if 'phone' in data:
+        cleaned_p = clean_phone(data.get('phone', ''))
+        if len(cleaned_p) < 10:
+            return Response({'success': False, 'error': 'Please enter a valid 10-digit mobile number.'}, status=status.HTTP_400_BAD_REQUEST)
+        if Customer.objects.filter(phone__endswith=cleaned_p).exclude(pk=customer.pk).exists():
+            return Response({'success': False, 'error': 'Another customer account already uses this mobile number.'}, status=status.HTTP_409_CONFLICT)
+        customer.phone = f"+91 {cleaned_p}"
+
+    if 'email' in data:
+        raw_email = (data.get('email') or '').strip()
+        if raw_email and '@' not in raw_email:
+            return Response({'success': False, 'error': 'Please enter a valid email address.'}, status=status.HTTP_400_BAD_REQUEST)
+        customer.email = raw_email or None
+
+    customer.save()
+    return Response({
+        'success': True,
+        'message': 'Profile updated successfully.',
+        'customer': {
+            'id': customer.id,
+            'name': customer.name,
+            'phone': customer.phone,
+            'email': customer.email,
         }
     })
 
@@ -968,4 +1041,173 @@ def customer_track_driver(request, pk):
         'speedKmh': round(float(drv.last_speed_kmh or 0.0), 1),
         'isOnline': bool(drv.is_online),
         'lastLocationAt': drv.last_location_at.isoformat() if drv.last_location_at else None,
+    })
+
+
+# ============================================================================
+# UNIFIED CREDENTIAL LOGIN + FREE REVERSE GEOCODING
+# ============================================================================
+
+def _build_driver_auth_payload(driver):
+    if not driver.session_token:
+        driver.session_token = secrets.token_hex(24)
+    driver.last_login_at = timezone.now()
+    driver.save(update_fields=['session_token', 'last_login_at'])
+    return {
+        'role': 'driver',
+        'token': driver.session_token,
+        'user': {
+            'id': driver.id,
+            'name': driver.name,
+            'phone': driver.phone,
+            'status': driver.status,
+            'onboardingStep': driver.onboarding_step,
+            'documentsApproved': driver.documents_approved,
+            'adminNotes': driver.admin_review_notes,
+            'rating': float(driver.rating),
+            'totalTrips': driver.total_trips,
+            'vehicleCategory': driver.vehicle_category,
+            'vehicleModel': driver.vehicle_model,
+            'vehicleNumber': driver.vehicle_number,
+        },
+    }
+
+
+def _build_customer_auth_payload(customer):
+    if not customer.session_token:
+        customer.session_token = secrets.token_hex(24)
+    customer.last_login_at = timezone.now()
+    customer.save(update_fields=['session_token', 'last_login_at'])
+    return {
+        'role': 'customer',
+        'token': customer.session_token,
+        'user': {
+            'id': customer.id,
+            'name': customer.name,
+            'phone': customer.phone,
+            'email': customer.email,
+        },
+    }
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def unified_login(request):
+    """
+    Single credential-based login endpoint that detects Admin, Driver, or Customer automatically.
+    """
+    data = request.data or {}
+    identifier = (data.get('identifier') or data.get('username') or data.get('phone') or '').strip()
+    password = (data.get('password') or '').strip()
+
+    if not identifier or not password:
+        return Response(
+            {'success': False, 'error': 'Please enter your mobile number (or admin username) and password.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    # 1. Check Admin (Django staff/superuser)
+    admin_user = authenticate(username=identifier, password=password)
+    if admin_user and (admin_user.is_staff or admin_user.is_superuser):
+        token, _ = Token.objects.get_or_create(user=admin_user)
+        linked_driver_token = None
+        linked_driver_user = None
+        linked_drv = getattr(admin_user, 'driver_profile', None)
+        if linked_drv:
+            drv_payload = _build_driver_auth_payload(linked_drv)
+            linked_driver_token = drv_payload['token']
+            linked_driver_user = drv_payload['user']
+
+        return Response({
+            'success': True,
+            'role': 'admin',
+            'token': token.key,
+            'user': {
+                'username': admin_user.username,
+                'name': admin_user.get_full_name() or admin_user.username,
+                'email': admin_user.email,
+                'is_staff': admin_user.is_staff,
+                'is_superuser': admin_user.is_superuser,
+            },
+            'linkedDriverToken': linked_driver_token,
+            'linkedDriver': linked_driver_user,
+        })
+
+    clean_p = clean_phone(identifier)
+    matches = []
+
+    if len(clean_p) >= 10:
+        drv = Driver.objects.filter(phone__endswith=clean_p).first()
+        if drv and drv.password_hash and check_password(password, drv.password_hash):
+            if drv.status == 'suspended':
+                return Response(
+                    {'success': False, 'error': 'Driver account suspended. Call +91 90252 32453 or +91 63740 70342.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            matches.append(_build_driver_auth_payload(drv))
+
+        cust = Customer.objects.filter(phone__endswith=clean_p).first()
+        if cust and check_password(password, cust.password_hash):
+            matches.append(_build_customer_auth_payload(cust))
+
+    if not matches:
+        return Response(
+            {'success': False, 'error': 'Invalid mobile number / username or password.'},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    if len(matches) == 1:
+        chosen = matches[0]
+        return Response({'success': True, **chosen})
+
+    return Response({
+        'success': True,
+        'requiresRoleChoice': True,
+        'roles': matches,
+    })
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def reverse_geocode_location(request):
+    """
+    Reverse geocode latitude & longitude into a readable Indian pickup address using OpenStreetMap Nominatim.
+    """
+    try:
+        lat = float(request.GET.get('lat'))
+        lon = float(request.GET.get('lon'))
+    except (TypeError, ValueError):
+        return Response({'success': False, 'error': 'Valid lat and lon are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    fallback_address = f"{lat:.4f}, {lon:.4f}"
+    city = ""
+    formatted = fallback_address
+
+    try:
+        url = f"https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&accept-language=en"
+        req = urllib.request.Request(url, headers={'User-Agent': 'PondyToursTravels/1.0 (+https://pondytourstravels.vercel.app)'})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            payload = json.loads(resp.read().decode('utf-8'))
+            addr = payload.get('address') or {}
+            parts = [
+                addr.get('suburb') or addr.get('neighbourhood') or addr.get('road'),
+                addr.get('city') or addr.get('town') or addr.get('village') or addr.get('state_district'),
+                addr.get('state'),
+                addr.get('postcode'),
+            ]
+            cleaned = [str(p).strip() for p in parts if p]
+            if cleaned:
+                formatted = ", ".join(dict.fromkeys(cleaned))
+            elif payload.get('display_name'):
+                formatted = str(payload['display_name'])[:140]
+            city = addr.get('city') or addr.get('town') or addr.get('state_district') or ''
+    except Exception:
+        pass
+
+    return Response({
+        'success': True,
+        'address': formatted,
+        'city': city,
+        'latitude': lat,
+        'longitude': lon,
     })

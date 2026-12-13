@@ -14,8 +14,8 @@ import datetime
 import secrets
 
 from leads.models import Lead
-from bookings.models import Booking, Driver, Vehicle
-from bookings.driver_auth_api import serialize_driver_kyc_meta, clean_phone
+from bookings.models import Booking, Driver, Vehicle, Customer
+from bookings.driver_auth_api import serialize_driver_kyc_meta, clean_phone, _build_driver_auth_payload
 from bookings.nvidia_ai_verifier import verify_driver_vehicle_with_nvidia, get_nvidia_config
 from bookings.billing_utils import (
     split_initial_fare_and_allowance,
@@ -627,6 +627,7 @@ def admin_drivers_manage(request):
                     'documentsApproved': d.documents_approved,
                     'rating': float(d.rating),
                     'totalTrips': d.total_trips,
+                    'isOwnerDriver': bool(getattr(d, 'linked_user_id', None)),
                     'createdAt': d.created_at.isoformat(),
                     **serialize_driver_kyc_meta(d),
                 })
@@ -1566,6 +1567,97 @@ def admin_drivers_locations(request):
         'serverTime': now.isoformat(),
         'drivers': rows,
     })
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def admin_act_as_driver(request):
+    """
+    Create or retrieve an auto-approved Driver profile linked to this Admin user for Owner-Driver mode.
+    """
+    data = request.data or {}
+    driver = getattr(request.user, 'driver_profile', None)
+
+    if not driver:
+        name = (data.get('name') or request.user.get_full_name() or request.user.username or 'Owner Driver').strip()
+        raw_phone = (data.get('phone') or '').strip()
+        cleaned_p = clean_phone(raw_phone)
+        if len(cleaned_p) < 10:
+            return Response(
+                {'success': False, 'error': 'Please enter a 10-digit mobile number to activate Owner-Driver mode.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        existing = Driver.objects.filter(phone__endswith=cleaned_p).first()
+        if existing:
+            driver = existing
+            driver.linked_user = request.user
+            driver.documents_approved = True
+            driver.onboarding_step = 5
+            if driver.status in ('pending', 'rejected'):
+                driver.status = 'active'
+            driver.save()
+        else:
+            driver = Driver.objects.create(
+                name=name,
+                phone=cleaned_p,
+                linked_user=request.user,
+                session_token=secrets.token_hex(24),
+                license_number=(data.get('licenseNumber') or '').strip().upper(),
+                vehicle_category=data.get('vehicleCategory') or 'sedan',
+                vehicle_model=(data.get('vehicleModel') or 'Owner Cab').strip(),
+                vehicle_number=(data.get('vehicleNumber') or '').strip().upper(),
+                status='active',
+                documents_approved=True,
+                onboarding_step=5,
+            )
+
+    payload = _build_driver_auth_payload(driver)
+    return Response({
+        'success': True,
+        'driverToken': payload['token'],
+        'driver': payload['user'],
+    })
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def admin_customers_manage(request):
+    """List registered customers so Admin/Support can assist with password resets or account lookups."""
+    search = (request.GET.get('search') or '').strip()
+    qs = Customer.objects.all().order_by('-created_at')
+    if search:
+        qs = qs.filter(Q(name__icontains=search) | Q(phone__icontains=search) | Q(email__icontains=search))
+    rows = [
+        {
+            'id': c.id,
+            'name': c.name,
+            'phone': c.phone,
+            'email': c.email,
+            'createdAt': c.created_at.isoformat(),
+        }
+        for c in qs[:100]
+    ]
+    return Response({'success': True, 'customers': rows})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def admin_customer_reset_password(request, pk):
+    """Allow Admin/Support to set a new password when a customer requests reset over phone/WhatsApp."""
+    customer = Customer.objects.filter(pk=pk).first()
+    if not customer:
+        return Response({'success': False, 'error': 'Customer account not found.'}, status=status.HTTP_404_NOT_FOUND)
+    new_pwd = (request.data.get('newPassword') or '').strip()
+    if len(new_pwd) < 6:
+        return Response({'success': False, 'error': 'Password must be at least 6 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+    customer.password_hash = make_password(new_pwd)
+    customer.session_token = secrets.token_hex(24)
+    customer.save(update_fields=['password_hash', 'session_token'])
+    return Response({'success': True, 'message': f'Password updated for {customer.name} ({customer.phone}).'})
 
 
 

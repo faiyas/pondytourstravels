@@ -46,6 +46,9 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
     if (preset == 'today') {
       s = fmt(now);
       e = fmt(now);
+    } else if (preset == 'week') {
+      s = fmt(now.subtract(const Duration(days: 6)));
+      e = fmt(now);
     } else if (preset == 'month') {
       s = '${now.year}-${now.month.toString().padLeft(2, '0')}-01';
       e = fmt(now);
@@ -58,6 +61,22 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
     _load();
   }
 
+  Future<void> _pickCustomRange() async {
+    final now = DateTime.now();
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2024),
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (range == null) return;
+    setState(() {
+      _preset = 'custom';
+      _startDate = range.start.toIso8601String().substring(0, 10);
+      _endDate = range.end.toIso8601String().substring(0, 10);
+    });
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final totals = Map<String, dynamic>.from(_data['financialTotals'] ?? {});
@@ -65,6 +84,15 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
     final ledger = ledgerRaw is List
         ? ledgerRaw.map((e) => Map<String, dynamic>.from(e as Map)).toList()
         : <Map<String, dynamic>>[];
+    final sourcesRaw = _data['sourceBreakdown'];
+    final sources = sourcesRaw is List
+        ? sourcesRaw.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+        : <Map<String, dynamic>>[];
+    final routesRaw = _data['topRoutes'];
+    final routes = routesRaw is List
+        ? routesRaw.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+        : <Map<String, dynamic>>[];
+    final fleetDist = Map<String, dynamic>.from(_data['vehicleDistribution'] ?? {});
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -80,7 +108,13 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
                   children: [
                     ChoiceChip(label: const Text('All Time'), selected: _preset == 'all', onSelected: (_) => _applyPreset('all')),
                     ChoiceChip(label: const Text('Today'), selected: _preset == 'today', onSelected: (_) => _applyPreset('today')),
+                    ChoiceChip(label: const Text('This Week'), selected: _preset == 'week', onSelected: (_) => _applyPreset('week')),
                     ChoiceChip(label: const Text('This Month'), selected: _preset == 'month', onSelected: (_) => _applyPreset('month')),
+                    ActionChip(
+                      avatar: const Icon(Icons.date_range, size: 15),
+                      label: Text(_preset == 'custom' ? '$_startDate..$_endDate' : 'Custom'),
+                      onPressed: _pickCustomRange,
+                    ),
                     DropdownButton<String>(
                       value: _source,
                       items: const [
@@ -179,6 +213,59 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
                         ),
                       ),
                     )),
+                if (sources.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const SectionHeader(title: 'Booking Source Breakdown'),
+                  const SizedBox(height: 6),
+                  ...sources.map((s) => Card(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        child: ListTile(
+                          dense: true,
+                          title: Text((s['source'] ?? '').toString().toUpperCase(),
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                          subtitle: Text('${s['count'] ?? 0} bookings', style: const TextStyle(fontSize: 11)),
+                          trailing: Text(
+                            formatInr(s['revenue']),
+                            style: const TextStyle(fontWeight: FontWeight.w900, color: AppTheme.primary),
+                          ),
+                        ),
+                      )),
+                ],
+                if (routes.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const SectionHeader(title: 'Top Route Demand'),
+                  const SizedBox(height: 6),
+                  ...routes.map((r) => Card(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        child: ListTile(
+                          dense: true,
+                          title: Text((r['route'] ?? '').toString(),
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                          trailing: Text('${r['count'] ?? 0} leads',
+                              style: const TextStyle(fontWeight: FontWeight.w900, color: AppTheme.success)),
+                        ),
+                      )),
+                ],
+                if (fleetDist.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const SectionHeader(title: 'Fleet Category Demand'),
+                  const SizedBox(height: 6),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: fleetDist.entries
+                            .map((e) => Chip(
+                                  label: Text('${e.key.toUpperCase()}: ${e.value}',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                                ))
+                            .toList(),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
     );

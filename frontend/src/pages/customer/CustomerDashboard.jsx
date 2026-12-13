@@ -6,7 +6,11 @@ import {
   clearCustomerSession, 
   fetchCustomerBookings, 
   customerCancelBooking, 
-  customerSubmitFeedback 
+  customerSubmitFeedback,
+  fetchCustomerProfile,
+  updateCustomerProfile,
+  deleteCustomerAccount,
+  setCustomerSession
 } from "../../api";
 import { toast } from "sonner";
 import { CustomerLiveTrackModal } from "../../components/LiveFleetMap";
@@ -30,7 +34,10 @@ import {
   ArrowRight,
   Luggage,
   Users,
-  Navigation
+  Navigation,
+  User,
+  Mail,
+  Trash2
 } from "lucide-react";
 
 const roundVal = (val) => Math.round(Number(val) || 0);
@@ -60,6 +67,11 @@ export default function CustomerDashboard() {
   // Feedback Modal State
   const [feedbackTrip, setFeedbackTrip] = useState(null);
   const [trackingTrip, setTrackingTrip] = useState(null);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileForm, setProfileForm] = useState({ name: "", phone: "", email: "" });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [rating, setRating] = useState(5);
   const [feedbackText, setFeedbackText] = useState("");
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
@@ -89,6 +101,57 @@ export default function CustomerDashboard() {
     await loadBookings();
     setRefreshing(false);
     toast.success("Bookings refreshed");
+  };
+
+  const handleOpenProfile = async () => {
+    setProfileModalOpen(true);
+    const res = await fetchCustomerProfile();
+    if (res?.success && res.customer) {
+      setProfileForm({
+        name: res.customer.name || "",
+        phone: (res.customer.phone || "").replace(/[^0-9]/g, "").slice(-10),
+        email: res.customer.email || "",
+      });
+    } else if (currentUser) {
+      setProfileForm({
+        name: currentUser.name || "",
+        phone: (currentUser.phone || "").replace(/[^0-9]/g, "").slice(-10),
+        email: currentUser.email || "",
+      });
+    }
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    const res = await updateCustomerProfile(profileForm);
+    if (res?.success && res.customer) {
+      setCustomerSession(localStorage.getItem("pondy_customer_token"), res.customer);
+      setCurrentUser(res.customer);
+      toast.success("Profile updated successfully!");
+      setProfileModalOpen(false);
+      loadBookings();
+    } else {
+      toast.error(res?.error || "Failed to update profile");
+    }
+    setSavingProfile(false);
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!window.confirm("Permanently delete your customer account? This cannot be undone.")) return;
+    setDeletingAccount(true);
+    const res = await deleteCustomerAccount({
+      password: deletePassword,
+      confirm: !deletePassword,
+    });
+    if (res?.success) {
+      clearCustomerSession();
+      toast.success("Account deleted successfully.");
+      navigate("/customer/login");
+    } else {
+      toast.error(res?.error || "Could not delete account");
+    }
+    setDeletingAccount(false);
   };
 
   const handleLogout = () => {
@@ -192,6 +255,15 @@ export default function CustomerDashboard() {
               title="Refresh Bookings"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenProfile}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:bg-muted text-xs font-bold text-foreground transition-colors"
+            >
+              <User className="w-3.5 h-3.5 text-primary" />
+              <span className="hidden sm:inline">My Profile</span>
             </button>
 
             <button
@@ -733,6 +805,90 @@ export default function CustomerDashboard() {
           bookingCode={trackingTrip.bookingId}
           onClose={() => setTrackingTrip(null)}
         />
+      )}
+
+      {/* PROFILE & ACCOUNT DELETION MODAL */}
+      {profileModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setProfileModalOpen(false)}
+        >
+          <div
+            className="bg-card border border-border rounded-3xl p-5 sm:p-6 max-w-md w-full shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <h3 className="text-base font-black text-foreground flex items-center gap-2">
+                <User className="w-4 h-4 text-primary" />
+                <span>Manage Profile & Account</span>
+              </h3>
+              <button type="button" onClick={() => setProfileModalOpen(false)} className="p-1.5 rounded-lg hover:bg-muted">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="space-y-3">
+              <div>
+                <label className="block text-xs font-black uppercase text-muted-foreground mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={profileForm.name}
+                  onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-black uppercase text-muted-foreground mb-1">Mobile Number</label>
+                <input
+                  type="tel"
+                  required
+                  maxLength={12}
+                  value={profileForm.phone}
+                  onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-black uppercase text-muted-foreground mb-1">Email Address</label>
+                <input
+                  type="email"
+                  placeholder="yourname@example.com"
+                  value={profileForm.email}
+                  onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-sm font-bold"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="w-full py-2.5 rounded-xl bg-primary text-primary-foreground font-black text-xs"
+              >
+                {savingProfile ? "Saving..." : "Save Profile Changes"}
+              </button>
+            </form>
+
+            <div className="pt-3 border-t border-destructive/20 space-y-2">
+              <p className="text-[11px] font-black uppercase text-destructive">Delete Customer Account</p>
+              <input
+                type="password"
+                placeholder="Confirm password (optional if signed in)"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                className="w-full px-3 py-2 bg-background border border-destructive/30 rounded-xl text-xs font-semibold"
+              />
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={handleDeleteAccount}
+                className="w-full py-2 rounded-xl bg-destructive/10 hover:bg-destructive text-destructive hover:text-white font-black text-xs flex items-center justify-center gap-1.5 transition-colors border border-destructive/30"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deletingAccount ? "Deleting..." : "Delete Account Permanently"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

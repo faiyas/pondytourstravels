@@ -4,18 +4,26 @@ class ApiConfig {
     defaultValue: 'https://8001-agq5qlr2uletnjyzudtddvxrdq.instabox.tech',
   );
 
+  // Dual Support Numbers (Primary + Alternate 24/7 Dispatch Desk)
+  static const String primarySupportPhone = '+91 63740 70342';
   static const String dispatchSupportPhone = '+91 90252 32453';
   static const String whatsappSupportNumber = '916374070342';
+  static const String dispatchWhatsappNumber = '919025232453';
 
-  // Public Client
+  // Public Client & Location
   static const String pricingMatrix = '/api/pricing/';
   static const String createLead = '/api/leads/enquiry/';
   static String whatsappClick(int leadId) => '/api/leads/$leadId/whatsapp-click/';
+  static const String reverseGeocode = '/api/location/reverse/';
 
-  // Customer Auth & Portal
+  // Unified Single Login
+  static const String unifiedLogin = '/api/auth/unified-login/';
+
+  // Customer Auth, Profile & Portal
   static const String customerRegister = '/api/customer/register/';
   static const String customerLogin = '/api/customer/login/';
   static const String customerResetPassword = '/api/customer/reset-password/';
+  static const String customerProfile = '/api/customer/profile/';
   static const String customerBookings = '/api/customer/bookings/';
   static String customerCancelBooking(int id) => '/api/customer/bookings/$id/cancel/';
   static String customerSubmitFeedback(int id) => '/api/customer/bookings/$id/feedback/';
@@ -32,8 +40,11 @@ class ApiConfig {
   static String driverDutyStatus(int id) => '/api/driver/duties/$id/status/';
   static const String driverLocation = '/api/driver/location/';
 
-  // Admin Portal
+  // Admin Portal + Owner-Driver Mode + Customer Support Reset
   static const String adminLogin = '/api/auth/login/';
+  static const String adminActAsDriver = '/api/admin/act-as-driver/';
+  static const String adminCustomers = '/api/admin/customers/';
+  static String adminCustomerResetPassword(int id) => '/api/admin/customers/$id/reset-password/';
   static const String adminStats = '/api/admin/stats/';
   static const String adminLeads = '/api/admin/leads/';
   static String adminLeadDetail(int id) => '/api/admin/leads/$id/';

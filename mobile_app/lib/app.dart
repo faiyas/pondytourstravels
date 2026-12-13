@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'auth/login_screen.dart';
 import 'core/config/app_theme.dart';
 import 'core/network/session_manager.dart';
+import 'core/widgets/splash_screen.dart';
 import 'features/admin/screens/admin_shell.dart';
 import 'features/customer/screens/customer_shell.dart';
 import 'features/driver/screens/driver_shell.dart';
@@ -15,7 +16,9 @@ class PondyToursApp extends ConsumerWidget {
     final session = ref.watch(sessionProvider);
 
     Widget home;
-    if (!session.isAuthenticated) {
+    if (!session.initialized) {
+      home = const SplashScreen();
+    } else if (!session.isAuthenticated) {
       home = const LoginScreen();
     } else if (session.role == AppRole.admin) {
       home = const AdminShell();

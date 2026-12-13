@@ -29,6 +29,8 @@ import {
   downloadAdminReportsCsv,
   parsePartnerRideText,
   importPartnerBookings,
+  fetchAdminCustomers,
+  resetAdminCustomerPassword,
 } from "../../api";
 import { toast } from "sonner";
 import { AdminLiveFleetMapTab } from "../../components/LiveFleetMap";
@@ -374,6 +376,33 @@ export default function AdminDashboard() {
   const [showApiKeyInput, setShowApiKeyInput] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [previewDoc, setPreviewDoc] = useState(null); // { label, url }
+  const [customerAccounts, setCustomerAccounts] = useState([]);
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [loadingCustomers, setLoadingCustomers] = useState(false);
+
+  const handleSearchCustomers = useCallback(async (q = "") => {
+    setLoadingCustomers(true);
+    const list = await fetchAdminCustomers(q);
+    setCustomerAccounts(list);
+    setLoadingCustomers(false);
+  }, []);
+
+  const handleResetCustomerPw = async (cust) => {
+    const newPw = window.prompt(
+      `Enter a new temporary password (min 4 chars) for ${cust.name} (${cust.phone}):`,
+      "Pondy@123"
+    );
+    if (!newPw || newPw.trim().length < 4) {
+      if (newPw !== null) toast.error("Password must be at least 4 characters.");
+      return;
+    }
+    const res = await resetAdminCustomerPassword(cust.id, newPw.trim());
+    if (res?.success) {
+      toast.success(res.message || `Password updated for ${cust.name}`);
+    } else {
+      toast.error(res?.error || "Failed to update password");
+    }
+  };
 
   // Auth Guard
   useEffect(() => {
@@ -2832,6 +2861,70 @@ Have a pleasant and safe journey with us!
                   </button>
                 </div>
               </form>
+            </div>
+
+            {/* Customer Password Reset & Account Lookup */}
+            <div className="bg-card border border-border rounded-3xl p-5 sm:p-7 shadow-card space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border">
+                <div>
+                  <h2 className="text-base font-black text-foreground flex items-center gap-2">
+                    <Users className="w-5 h-5 text-primary" />
+                    <span>Customer Support & Password Reset</span>
+                  </h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Customers contact +91 63740 70342 or +91 90252 32453 to request a password reset.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSearchCustomers(customerQuery)}
+                  disabled={loadingCustomers}
+                  className="px-3 py-1.5 rounded-xl bg-muted hover:bg-muted/80 text-xs font-black text-foreground"
+                >
+                  {loadingCustomers ? "Loading..." : "Load Customers"}
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={customerQuery}
+                  onChange={(e) => setCustomerQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleSearchCustomers(customerQuery)}
+                  placeholder="Search by customer name, mobile or email..."
+                  className="flex-1 px-3 py-2 bg-background border border-border rounded-xl text-xs font-semibold"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleSearchCustomers(customerQuery)}
+                  className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-black"
+                >
+                  Search
+                </button>
+              </div>
+              {customerAccounts.length > 0 && (
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  {customerAccounts.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-muted/40 border border-border text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-black text-foreground truncate">{c.name}</p>
+                        <p className="text-muted-foreground truncate">
+                          {c.phone} {c.email ? `• ${c.email}` : ""} • {c.totalBookings || 0} trips
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleResetCustomerPw(c)}
+                        className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 font-black text-[11px]"
+                      >
+                        Reset Password
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

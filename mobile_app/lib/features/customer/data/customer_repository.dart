@@ -50,6 +50,35 @@ class CustomerRepository {
     final res = await _dio.get(ApiConfig.customerTrackDriver(id));
     return Map<String, dynamic>.from(res.data is Map ? res.data : {});
   }
+
+  Future<Map<String, dynamic>> reverseGeocode(double lat, double lon) async {
+    final res = await _dio.get(
+      ApiConfig.reverseGeocode,
+      queryParameters: {'lat': lat, 'lon': lon},
+    );
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> fetchProfile() async {
+    final res = await _dio.get(ApiConfig.customerProfile);
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> updateProfile(Map<String, dynamic> payload) async {
+    final res = await _dio.patch(ApiConfig.customerProfile, data: payload);
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> deleteAccount({
+    required String password,
+    bool confirm = true,
+  }) async {
+    final res = await _dio.delete(
+      ApiConfig.customerProfile,
+      data: {'password': password, 'confirm': confirm},
+    );
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
 }
 
 final customerRepositoryProvider = Provider<CustomerRepository>((ref) {

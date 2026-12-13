@@ -7,29 +7,46 @@ class AuthRepository {
   final Ref _ref;
   AuthRepository(this._ref);
 
-  Future<Map<String, dynamic>> loginCustomer({
-    required String phone,
+  Future<Map<String, dynamic>> unifiedLogin({
+    required String identifier,
     required String password,
   }) async {
     final dio = _ref.read(apiClientProvider).dio;
     final res = await dio.post(
-      ApiConfig.customerLogin,
-      data: {'phone': phone.trim(), 'password': password},
+      ApiConfig.unifiedLogin,
+      data: {'identifier': identifier.trim(), 'password': password},
     );
     final data = Map<String, dynamic>.from(res.data is Map ? res.data : {});
-    if (res.statusCode == 200 && data['success'] == true) {
-      await _ref.read(sessionProvider.notifier).setSession(
-        role: AppRole.customer,
-        token: data['token'].toString(),
-        user: Map<String, dynamic>.from(data['customer'] ?? {}),
-      );
+    if (res.statusCode == 200 &&
+        data['success'] == true &&
+        data['requiresRoleChoice'] != true) {
+      await applyRoleChoice(data);
     }
     return data;
+  }
+
+  Future<void> applyRoleChoice(Map<String, dynamic> choice) async {
+    final roleStr = (choice['role'] ?? 'customer').toString();
+    final role = roleStr == 'admin'
+        ? AppRole.admin
+        : roleStr == 'driver'
+            ? AppRole.driver
+            : AppRole.customer;
+    await _ref.read(sessionProvider.notifier).setSession(
+      role: role,
+      token: choice['token'].toString(),
+      user: Map<String, dynamic>.from(choice['user'] ?? {}),
+      linkedDriverToken: choice['linkedDriverToken']?.toString(),
+      linkedDriverUser: choice['linkedDriver'] is Map
+          ? Map<String, dynamic>.from(choice['linkedDriver'] as Map)
+          : null,
+    );
   }
 
   Future<Map<String, dynamic>> registerCustomer({
     required String name,
     required String phone,
+    String email = '',
     required String password,
     required String confirmPassword,
     String recoveryPin = '',
@@ -40,6 +57,7 @@ class AuthRepository {
       data: {
         'name': name.trim(),
         'phone': phone.trim(),
+        if (email.trim().isNotEmpty) 'email': email.trim(),
         'password': password,
         'confirmPassword': confirmPassword,
         'recoveryPin': recoveryPin.trim(),
@@ -64,6 +82,7 @@ class AuthRepository {
     String currentPassword = '',
     String recoveryPin = '',
     required String newPassword,
+    required String confirmPassword,
   }) async {
     final dio = _ref.read(apiClientProvider).dio;
     final res = await dio.post(
@@ -73,67 +92,10 @@ class AuthRepository {
         'currentPassword': currentPassword,
         'recoveryPin': recoveryPin.trim(),
         'newPassword': newPassword,
+        'confirmPassword': confirmPassword,
       },
     );
     return Map<String, dynamic>.from(res.data is Map ? res.data : {});
-  }
-
-  Future<Map<String, dynamic>> loginDriver({
-    required String phone,
-    required String password,
-  }) async {
-    final dio = _ref.read(apiClientProvider).dio;
-    final res = await dio.post(
-      ApiConfig.driverLogin,
-      data: {'phone': phone.trim(), 'password': password},
-    );
-    final data = Map<String, dynamic>.from(res.data is Map ? res.data : {});
-    if (res.statusCode == 200 && data['success'] == true) {
-      await _ref.read(sessionProvider.notifier).setSession(
-        role: AppRole.driver,
-        token: data['token'].toString(),
-        user: Map<String, dynamic>.from(data['driver'] ?? {}),
-      );
-    }
-    return data;
-  }
-
-  Future<Map<String, dynamic>> registerDriver({
-    required String name,
-    required String phone,
-    required String password,
-    required String confirmPassword,
-    String recoveryPin = '',
-    String licenseNumber = '',
-    String vehicleModel = '',
-    String vehicleNumber = '',
-  }) async {
-    final dio = _ref.read(apiClientProvider).dio;
-    final res = await dio.post(
-      ApiConfig.driverRegister,
-      data: {
-        'name': name.trim(),
-        'phone': phone.trim(),
-        'password': password,
-        'confirmPassword': confirmPassword,
-        'recoveryPin': recoveryPin.trim(),
-        'licenseNumber': licenseNumber.trim(),
-        'vehicleModel': vehicleModel.trim(),
-        'vehicleNumber': vehicleNumber.trim().toUpperCase(),
-      },
-    );
-    final data = Map<String, dynamic>.from(res.data is Map ? res.data : {});
-    if (res.statusCode != null &&
-        res.statusCode! >= 200 &&
-        res.statusCode! < 300 &&
-        data['success'] == true) {
-      await _ref.read(sessionProvider.notifier).setSession(
-        role: AppRole.driver,
-        token: data['token'].toString(),
-        user: Map<String, dynamic>.from(data['driver'] ?? {}),
-      );
-    }
-    return data;
   }
 
   Future<Map<String, dynamic>> resetDriverPassword({
@@ -141,6 +103,7 @@ class AuthRepository {
     String currentPassword = '',
     String recoveryPin = '',
     required String newPassword,
+    required String confirmPassword,
   }) async {
     final dio = _ref.read(apiClientProvider).dio;
     final res = await dio.post(
@@ -150,29 +113,10 @@ class AuthRepository {
         'currentPassword': currentPassword,
         'recoveryPin': recoveryPin.trim(),
         'newPassword': newPassword,
+        'confirmPassword': confirmPassword,
       },
     );
     return Map<String, dynamic>.from(res.data is Map ? res.data : {});
-  }
-
-  Future<Map<String, dynamic>> loginAdmin({
-    required String username,
-    required String password,
-  }) async {
-    final dio = _ref.read(apiClientProvider).dio;
-    final res = await dio.post(
-      ApiConfig.adminLogin,
-      data: {'username': username.trim(), 'password': password},
-    );
-    final data = Map<String, dynamic>.from(res.data is Map ? res.data : {});
-    if (res.statusCode == 200 && data['success'] == true) {
-      await _ref.read(sessionProvider.notifier).setSession(
-        role: AppRole.admin,
-        token: data['token'].toString(),
-        user: Map<String, dynamic>.from(data['user'] ?? {'username': username}),
-      );
-    }
-    return data;
   }
 }
 

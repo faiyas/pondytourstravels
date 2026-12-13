@@ -21,9 +21,17 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
   final _modelCtrl = TextEditingController();
   final _regCtrl = TextEditingController();
   final _rcCtrl = TextEditingController();
+  final _cityCtrl = TextEditingController();
+  final _addressCtrl = TextEditingController();
+  final _emergencyCtrl = TextEditingController();
+  final _expCtrl = TextEditingController();
+  final _dlExpiryCtrl = TextEditingController();
+  final _insExpiryCtrl = TextEditingController();
+  final _fitExpiryCtrl = TextEditingController();
   String _category = 'sedan';
   bool _loading = true;
   bool _submitting = false;
+  bool _savingProfile = false;
   String _status = 'pending';
   String _aiStatus = 'not_run';
   String? _reviewNotes;
@@ -49,6 +57,13 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
     _modelCtrl.dispose();
     _regCtrl.dispose();
     _rcCtrl.dispose();
+    _cityCtrl.dispose();
+    _addressCtrl.dispose();
+    _emergencyCtrl.dispose();
+    _expCtrl.dispose();
+    _dlExpiryCtrl.dispose();
+    _insExpiryCtrl.dispose();
+    _fitExpiryCtrl.dispose();
     super.dispose();
   }
 
@@ -63,6 +78,13 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
         _modelCtrl.text = (d['vehicleModel'] ?? '').toString();
         _regCtrl.text = (d['vehicleNumber'] ?? '').toString();
         _rcCtrl.text = (d['rcNumber'] ?? '').toString();
+        _cityCtrl.text = (d['city'] ?? '').toString();
+        _addressCtrl.text = (d['address'] ?? '').toString();
+        _emergencyCtrl.text = (d['emergencyContact'] ?? '').toString();
+        _expCtrl.text = (d['experienceYears'] ?? '').toString();
+        _dlExpiryCtrl.text = (d['licenseExpiry'] ?? '').toString();
+        _insExpiryCtrl.text = (d['insuranceExpiry'] ?? '').toString();
+        _fitExpiryCtrl.text = (d['fitnessExpiry'] ?? '').toString();
         _category = (d['vehicleCategory'] ?? 'sedan').toString();
         _status = (d['status'] ?? 'pending').toString();
         _aiStatus = (d['aiVerificationStatus'] ?? 'not_run').toString();
@@ -117,6 +139,43 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
     setState(() => _kycFiles[key] = b64);
   }
 
+  Future<void> _saveProfileOnly() async {
+    setState(() => _savingProfile = true);
+    try {
+      final res = await ref.read(driverRepositoryProvider).updateProfile({
+        'city': _cityCtrl.text.trim(),
+        'address': _addressCtrl.text.trim(),
+        'emergencyContact': _emergencyCtrl.text.trim(),
+        'experienceYears': int.tryParse(_expCtrl.text.trim()) ?? 0,
+        if (_dlExpiryCtrl.text.trim().isNotEmpty)
+          'licenseExpiry': _dlExpiryCtrl.text.trim(),
+        if (_insExpiryCtrl.text.trim().isNotEmpty)
+          'insuranceExpiry': _insExpiryCtrl.text.trim(),
+        if (_fitExpiryCtrl.text.trim().isNotEmpty)
+          'fitnessExpiry': _fitExpiryCtrl.text.trim(),
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['success'] == true
+              ? 'Driver contact & expiry details updated!'
+              : (res['error']?.toString() ?? 'Update failed')),
+          backgroundColor:
+              res['success'] == true ? AppTheme.success : AppTheme.danger,
+        ),
+      );
+      if (res['success'] == true) await _loadProfile();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingProfile = false);
+    }
+  }
+
   Future<void> _submit() async {
     setState(() => _submitting = true);
     try {
@@ -127,6 +186,16 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
         'vehicleModel': _modelCtrl.text.trim(),
         'vehicleNumber': _regCtrl.text.trim().toUpperCase(),
         'rcNumber': _rcCtrl.text.trim().toUpperCase(),
+        'city': _cityCtrl.text.trim(),
+        'address': _addressCtrl.text.trim(),
+        'emergencyContact': _emergencyCtrl.text.trim(),
+        'experienceYears': int.tryParse(_expCtrl.text.trim()) ?? 0,
+        if (_dlExpiryCtrl.text.trim().isNotEmpty)
+          'licenseExpiry': _dlExpiryCtrl.text.trim(),
+        if (_insExpiryCtrl.text.trim().isNotEmpty)
+          'insuranceExpiry': _insExpiryCtrl.text.trim(),
+        if (_fitExpiryCtrl.text.trim().isNotEmpty)
+          'fitnessExpiry': _fitExpiryCtrl.text.trim(),
         'kycFiles': _kycFiles,
       });
       if (!mounted) return;
@@ -221,6 +290,40 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
           TextField(controller: _rcCtrl, decoration: const InputDecoration(labelText: 'RC Number')),
           const SizedBox(height: 10),
           TextField(controller: _aadhaarCtrl, decoration: const InputDecoration(labelText: 'Aadhaar Number (Last 4 / Full)')),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: TextField(controller: _cityCtrl, decoration: const InputDecoration(labelText: 'Home City'))),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _expCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Experience (Yrs)'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: _emergencyCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Emergency Contact Phone')),
+          const SizedBox(height: 10),
+          TextField(controller: _addressCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Full Residential Address')),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: TextField(controller: _dlExpiryCtrl, decoration: const InputDecoration(labelText: 'DL Expiry (YYYY-MM-DD)'))),
+              const SizedBox(width: 8),
+              Expanded(child: TextField(controller: _insExpiryCtrl, decoration: const InputDecoration(labelText: 'Ins Expiry (YYYY-MM-DD)'))),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: _fitExpiryCtrl, decoration: const InputDecoration(labelText: 'FC / Fitness Expiry (YYYY-MM-DD)')),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: _savingProfile ? null : _saveProfileOnly,
+            icon: const Icon(Icons.save_outlined),
+            label: Text(_savingProfile ? 'Saving Profile...' : 'Save Profile Only (Keeps Approval)'),
+          ),
           const SizedBox(height: 16),
           const SectionHeader(title: 'KYC & Cab Photos (Auto-Compressed)'),
           const SizedBox(height: 8),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import '../../../core/config/api_config.dart';
 import '../../../core/config/app_theme.dart';
 import '../../../core/network/session_manager.dart';
@@ -29,6 +30,7 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
 
   Map<String, dynamic> _pricing = {};
   bool _loadingRates = true;
+  bool _fetchingGps = false;
   bool _submitting = false;
 
   @override
@@ -86,6 +88,74 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
         ? (v['over_400km_allowance'] as num? ?? 600).toDouble()
         : (v['driver_allowance'] as num? ?? 400).toDouble();
     return roundInr((effectiveKm * rate) + allowance);
+  }
+
+  Future<void> _useCurrentLocation() async {
+    setState(() => _fetchingGps = true);
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Please enable device GPS location services'),
+              backgroundColor: AppTheme.danger,
+            ),
+          );
+        }
+        return;
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Location permission denied. Type your pickup address.'),
+              backgroundColor: AppTheme.danger,
+            ),
+          );
+        }
+        return;
+      }
+
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 12),
+        ),
+      );
+      final res = await ref
+          .read(customerRepositoryProvider)
+          .reverseGeocode(pos.latitude, pos.longitude);
+      final label = (res['address'] ?? '').toString().trim();
+      if (mounted) {
+        _pickupCtrl.text = label.isNotEmpty
+            ? label
+            : 'GPS (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})';
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Pickup location updated from GPS!'),
+            backgroundColor: AppTheme.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Unable to fetch GPS address: $e'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _fetchingGps = false);
+    }
   }
 
   Future<void> _submit() async {
@@ -168,7 +238,23 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
             onSelectionChanged: (s) => setState(() => _tripType = s.first),
           ),
           const SizedBox(height: 12),
-          TextField(controller: _pickupCtrl, decoration: const InputDecoration(labelText: 'Pickup City / Address *')),
+          TextField(
+            controller: _pickupCtrl,
+            decoration: InputDecoration(
+              labelText: 'Pickup City / Address *',
+              suffixIcon: IconButton(
+                onPressed: _fetchingGps ? null : _useCurrentLocation,
+                tooltip: 'Use Current GPS Location',
+                icon: _fetchingGps
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.my_location, color: AppTheme.primary),
+              ),
+            ),
+          ),
           const SizedBox(height: 10),
           TextField(controller: _dropCtrl, decoration: const InputDecoration(labelText: 'Drop City / Airport *')),
           const SizedBox(height: 10),
@@ -258,6 +344,46 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
             icon: const Icon(Icons.check_circle_outline),
             label: Text(_submitting ? 'Confirming...' : 'Confirm Booking & Send WhatsApp'),
             style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            color: const Color(0xFFF8FAFC),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '24/7 Booking & Support Desk',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () =>
+                              launchPhoneCall(ApiConfig.primarySupportPhone),
+                          icon: const Icon(Icons.call, size: 15),
+                          label: const Text('63740 70342',
+                              style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () =>
+                              launchPhoneCall(ApiConfig.dispatchSupportPhone),
+                          icon: const Icon(Icons.support_agent, size: 15),
+                          label: const Text('90252 32453',
+                              style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
