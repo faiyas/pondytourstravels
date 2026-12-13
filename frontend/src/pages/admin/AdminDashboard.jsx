@@ -1245,10 +1245,15 @@ Have a pleasant and safe journey with us!
   });
 
   const handleEnterDriveMode = async () => {
-    const res = await adminActAsDriver({
-      name: currentUser?.username ? `${currentUser.username} (Owner)` : "Owner Driver",
-      phone: "9025232453",
-    });
+    let res = await adminActAsDriver({});
+    if (!res?.success && res?.error?.toLowerCase().includes("mobile")) {
+      const phoneInput = window.prompt("Enter your 10-digit Owner-Driver mobile number:");
+      if (!phoneInput) return;
+      res = await adminActAsDriver({
+        name: currentUser?.username || "Owner Driver",
+        phone: phoneInput.trim(),
+      });
+    }
     if (res?.success && res.driverToken && res.driver) {
       setDriverSession(res.driverToken, res.driver);
       toast.success("Switched to Owner-Driver Mode");

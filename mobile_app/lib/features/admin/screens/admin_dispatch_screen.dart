@@ -51,7 +51,16 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
           _drivers = results[2];
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Server connection error loading dispatch data.'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
+    }
     if (mounted) setState(() => _loading = false);
   }
 

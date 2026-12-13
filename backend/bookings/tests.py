@@ -4,9 +4,10 @@ from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
-from bookings.models import Booking, Customer, Driver
+from bookings.models import Booking, Customer, Driver, Vehicle
 from leads.models import Lead
 from pricing.models import VehiclePricing
+from website_cms.models import SiteSetting
 
 
 User = get_user_model()
@@ -238,3 +239,44 @@ class PondyHardeningAndWorkflowTests(TestCase):
         )
         self.assertEqual(dele.status_code, status.HTTP_200_OK)
         self.assertFalse(Customer.objects.filter(phone__endswith='9123456789').exists())
+
+    def test_no_hardcoded_pricing_or_dummy_fleet_fallbacks(self):
+        # 1. Remove DB pricing -> /api/pricing/ & /api/leads/enquiry/ must return 503, not hardcoded rates
+        VehiclePricing.objects.all().delete()
+        p_res = self.client.get('/api/pricing/')
+        self.assertEqual(p_res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertTrue(p_res.data['serverError'])
+
+        l_res = self.client.post(
+            '/api/leads/enquiry/',
+            {
+                'tripType': 'oneway',
+                'pickup': 'Pondy',
+                'drop': 'Chennai',
+                'travelDate': '2026-12-25',
+                'preferredTime': '06:30 AM',
+                'vehicleType': 'sedan',
+                'distance': 150,
+                'fullName': 'Test',
+                'phone': '9876543210',
+            },
+            format='json',
+        )
+        self.assertEqual(l_res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        # 2. Empty Driver/Vehicle tables return genuine [] (never dummy records)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.admin_token}')
+        d_res = self.client.get('/api/admin/drivers/')
+        self.assertEqual(d_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(d_res.data['drivers'], [])
+        v_res = self.client.get('/api/admin/vehicles/')
+        self.assertEqual(v_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(v_res.data['vehicles'], [])
+
+        # 3. Public config reads strictly from SiteSetting DB
+        self.client.credentials()
+        self.assertEqual(self.client.get('/api/config/public/').status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        SiteSetting.objects.create(contact_phone='+91 90252 32453', contact_whatsapp='916374070342')
+        cfg = self.client.get('/api/config/public/')
+        self.assertEqual(cfg.status_code, status.HTTP_200_OK)
+        self.assertEqual(cfg.data['contactPhone'], '+91 90252 32453')

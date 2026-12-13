@@ -30,6 +30,7 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
 
   Map<String, dynamic> _pricing = {};
   bool _loadingRates = true;
+  String? _ratesError;
   bool _fetchingGps = false;
   bool _submitting = false;
 
@@ -58,35 +59,56 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
   }
 
   Future<void> _loadRates() async {
-    setState(() => _loadingRates = true);
+    setState(() {
+      _loadingRates = true;
+      _ratesError = null;
+    });
     try {
       final matrix = await ref.read(customerRepositoryProvider).fetchPricingMatrix();
       if (mounted) {
+        if (matrix['serverError'] == true || matrix.isEmpty) {
+          setState(() {
+            _pricing = {};
+            _ratesError = matrix['error']?.toString() ??
+                'Live cab rates are unavailable. Please retry or contact Admin.';
+          });
+        } else {
+          setState(() {
+            _pricing = matrix;
+            if (!matrix.containsKey(_vehicleType)) {
+              _vehicleType = matrix.keys.first;
+            }
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted) {
         setState(() {
-          _pricing = matrix;
-          if (!matrix.containsKey(_vehicleType) && matrix.isNotEmpty) {
-            _vehicleType = matrix.keys.first;
-          }
+          _pricing = {};
+          _ratesError =
+              'Unable to load cab rates from server. Please retry or contact Admin.';
         });
       }
-    } catch (_) {}
+    }
     if (mounted) setState(() => _loadingRates = false);
   }
 
   int _calculateEstimate() {
     final v = _pricing[_vehicleType];
     if (v is! Map) return 0;
+    final minRaw = _tripType == 'round' ? v['min_roundtrip_km'] : v['min_oneway_km'];
+    final rateRaw = _tripType == 'round' ? v['roundtrip_rate'] : v['oneway_rate'];
+    final allowRaw = v['driver_allowance'];
+    final over400Raw = v['over_400km_allowance'] ?? allowRaw;
+    if (minRaw is! num || rateRaw is! num || allowRaw is! num) return 0;
+
     final kmInput = double.tryParse(_distanceCtrl.text) ?? 0;
-    final minKm = _tripType == 'round'
-        ? (v['min_roundtrip_km'] as num? ?? 250).toDouble()
-        : (v['min_oneway_km'] as num? ?? 130).toDouble();
+    final minKm = minRaw.toDouble();
     final effectiveKm = kmInput < minKm ? minKm : kmInput;
-    final rate = _tripType == 'round'
-        ? (v['roundtrip_rate'] as num? ?? 12).toDouble()
-        : (v['oneway_rate'] as num? ?? 14).toDouble();
+    final rate = rateRaw.toDouble();
     final allowance = effectiveKm >= 400
-        ? (v['over_400km_allowance'] as num? ?? 600).toDouble()
-        : (v['driver_allowance'] as num? ?? 400).toDouble();
+        ? (over400Raw as num).toDouble()
+        : allowRaw.toDouble();
     return roundInr((effectiveKm * rate) + allowance);
   }
 
@@ -279,6 +301,28 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
           const SizedBox(height: 8),
           if (_loadingRates)
             const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()))
+          else if (_ratesError != null || _pricing.isEmpty)
+            Card(
+              color: const Color(0xFFFEF2F2),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      _ratesError ?? 'Live cab rates are unavailable from server.',
+                      style: const TextStyle(color: AppTheme.danger, fontWeight: FontWeight.w800, fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _loadRates,
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('Retry Live Rates'),
+                    ),
+                  ],
+                ),
+              ),
+            )
           else
             ..._pricing.entries.map((e) {
               final v = Map<String, dynamic>.from(e.value as Map);
@@ -343,17 +387,20 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
                     const SizedBox(height: 6),
                     Builder(builder: (_) {
                       final v = Map<String, dynamic>.from(_pricing[_vehicleType] as Map);
+                      final minRaw = _tripType == 'round' ? v['min_roundtrip_km'] : v['min_oneway_km'];
+                      final rateRaw = _tripType == 'round' ? v['roundtrip_rate'] : v['oneway_rate'];
+                      final allowRaw = v['driver_allowance'];
+                      final over400Raw = v['over_400km_allowance'] ?? allowRaw;
+                      if (minRaw is! num || rateRaw is! num || allowRaw is! num) {
+                        return const SizedBox.shrink();
+                      }
                       final kmInput = double.tryParse(_distanceCtrl.text) ?? 0;
-                      final minKm = _tripType == 'round'
-                          ? (v['min_roundtrip_km'] as num? ?? 250).toDouble()
-                          : (v['min_oneway_km'] as num? ?? 130).toDouble();
+                      final minKm = minRaw.toDouble();
                       final effKm = kmInput < minKm ? minKm : kmInput;
-                      final rate = _tripType == 'round'
-                          ? (v['roundtrip_rate'] as num? ?? 12).toDouble()
-                          : (v['oneway_rate'] as num? ?? 14).toDouble();
+                      final rate = rateRaw.toDouble();
                       final allow = effKm >= 400
-                          ? (v['over_400km_allowance'] as num? ?? 600).round()
-                          : (v['driver_allowance'] as num? ?? 400).round();
+                          ? (over400Raw as num).round()
+                          : allowRaw.round();
                       return Text(
                         'Breakdown: ${effKm.round()} km × ₹${rate.round()}/km + Driver Bata ₹$allow (Toll/Permit extra if applicable)',
                         style: const TextStyle(fontSize: 11, color: Color(0xFF334155), fontWeight: FontWeight.w600),
@@ -366,7 +413,7 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
           ),
           const SizedBox(height: 14),
           FilledButton.icon(
-            onPressed: _submitting ? null : _submit,
+            onPressed: (_submitting || _loadingRates || _pricing.isEmpty || est <= 0) ? null : _submit,
             icon: const Icon(Icons.check_circle_outline),
             label: Text(_submitting ? 'Confirming...' : 'Confirm Booking & Send WhatsApp'),
             style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),

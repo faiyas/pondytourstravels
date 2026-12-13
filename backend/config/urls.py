@@ -26,6 +26,7 @@ from config.admin_api import (
     admin_reports_data,
     admin_reports_export,
     admin_settings_manage,
+    public_site_config,
     system_health_check,
 )
 
@@ -60,6 +61,7 @@ urlpatterns = [
     
     # Public Client API Endpoints
     path('api/health/', system_health_check, name='system_health_check'),
+    path('api/config/public/', public_site_config, name='public_site_config'),
     path('api/leads/enquiry/', create_lead, name='create_lead'),
     path('api/leads/<int:lead_id>/whatsapp-click/', track_whatsapp_click, name='track_whatsapp_click'),
     path('api/pricing/', get_pricing_matrix, name='pricing_matrix'),

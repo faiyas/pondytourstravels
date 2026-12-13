@@ -1,6 +1,7 @@
 import React from "react";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "./components/ThemeProvider";
+import ServerErrorModal from "./components/ServerErrorModal";
 import { Toaster } from "sonner";
 
 // Page Components
@@ -65,6 +66,7 @@ export default function App() {
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Router>
+      <ServerErrorModal />
       <Toaster 
         position="top-center" 
         expand={false} 

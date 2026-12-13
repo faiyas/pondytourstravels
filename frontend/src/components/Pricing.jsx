@@ -1,121 +1,66 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Sparkles, Check, Info, ArrowRight } from "lucide-react";
-import { getPricingMatrix, DEFAULT_PRICING_MATRIX } from "../api";
+import { Sparkles, Check, Info, ArrowRight, RefreshCw } from "lucide-react";
+import { getPricingMatrix } from "../api";
 
 export default function Pricing() {
   const navigate = useNavigate();
-  const [pricingMatrix, setPricingMatrix] = useState(DEFAULT_PRICING_MATRIX);
+  const [pricingMatrix, setPricingMatrix] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  const loadPricing = async () => {
+    setLoading(true);
+    setError(false);
+    const matrix = await getPricingMatrix();
+    if (matrix && Object.keys(matrix).length > 0) {
+      setPricingMatrix(matrix);
+    } else {
+      setPricingMatrix(null);
+      setError(true);
+    }
+    setLoading(false);
+  };
 
   useEffect(() => {
-    async function loadPricing() {
-      const matrix = await getPricingMatrix();
-      if (matrix && Object.keys(matrix).length > 0) {
-        setPricingMatrix(matrix);
-      }
-    }
     loadPricing();
   }, []);
 
-  const getRate = (code, tripType, fallback) => {
-    const config = pricingMatrix[code] || DEFAULT_PRICING_MATRIX[code];
-    if (!config) return String(fallback);
-    if (tripType === "oneway") {
-      const val = config.oneway_rate ?? config.oneway ?? fallback;
-      return String(Number(val));
-    }
-    const val = config.roundtrip_rate ?? config.round ?? fallback;
-    return String(Number(val));
+  const featuresByCode = {
+    sedan: ["AC Vehicle", "Professional Driver", "GPS Tracking", "24/7 Support", "Comfortable Seating"],
+    muv: ["Spacious Interior", "AC Vehicle", "Luggage Space", "Professional Driver", "GPS Tracking", "24/7 Support"],
+    innova: ["INNOVA 6+1 AC", "Professional Driver", "GPS Navigation", "24/7 Support", "Extra Legroom", "Large Boot Space", "Premium Comfort"],
+    crysta: ["INNOVA CRYSTA 6+1 AC", "Professional Driver", "Advanced GPS Navigation", "Premium Sound System", "Multiple USB Ports", "Extra Large Boot Space", "Luxury Comfort Seating", "Leather Upholstery", "Climate Control"],
   };
 
-  const getMinDistance = (code, tripType, fallback) => {
-    const config = pricingMatrix[code] || DEFAULT_PRICING_MATRIX[code];
-    if (!config) return fallback;
-    if (tripType === "oneway") {
-      const km = config.min_oneway_km ?? config.minOnewayKm ?? 130;
-      return `${km} KM`;
-    }
-    const km = config.min_roundtrip_km ?? config.minRoundKm ?? 250;
-    return `${km} KM`;
-  };
+  const pricingData = pricingMatrix
+    ? Object.entries(pricingMatrix).map(([code, config]) => ({
+        name: (config.name || code).toUpperCase(),
+        description: code === "sedan" ? "Perfect for up to 4 passengers" : code === "crysta" ? "Luxury 6+1 AC Vehicle" : "Comfortable AC Outstation Cab",
+        oneWay: {
+          rate: String(Number(config.oneway_rate)),
+          minDistance: `${config.min_oneway_km} KM`,
+          allowance: String(Number(config.driver_allowance)),
+        },
+        roundTrip: {
+          rate: String(Number(config.roundtrip_rate)),
+          minDistance: `${config.min_roundtrip_km} KM`,
+          allowance: String(Number(config.driver_allowance)),
+        },
+        features: featuresByCode[code] || ["AC Vehicle", "Professional Driver", "GPS Tracking", "24/7 Support"],
+        popular: code === "innova",
+      }))
+    : [];
 
-  const getAllowance = (code, fallback) => {
-    const config = pricingMatrix[code] || DEFAULT_PRICING_MATRIX[code];
-    if (!config) return String(fallback);
-    const val = config.driver_allowance ?? config.driverAllowance ?? fallback;
-    return String(Number(val));
-  };
-
-  const pricingData = [
-    {
-      name: "SEDAN",
-      description: "Perfect for up to 4 passengers",
-      oneWay: {
-        rate: getRate("sedan", "oneway", 14),
-        minDistance: getMinDistance("sedan", "oneway", "130 KM"),
-        allowance: getAllowance("sedan", 400),
-      },
-      roundTrip: {
-        rate: getRate("sedan", "round", 12),
-        minDistance: getMinDistance("sedan", "round", "250 KM"),
-        allowance: getAllowance("sedan", 400),
-      },
-      features: ["AC Vehicle", "Professional Driver", "GPS Tracking", "24/7 Support", "Comfortable Seating"],
-      popular: false,
-    },
-    {
-      name: "MUV/SUV",
-      description: "Ideal for 4-7 passengers",
-      oneWay: {
-        rate: getRate("muv", "oneway", 19),
-        minDistance: getMinDistance("muv", "oneway", "130 KM"),
-        allowance: getAllowance("muv", 400),
-      },
-      roundTrip: {
-        rate: getRate("muv", "round", 16),
-        minDistance: getMinDistance("muv", "round", "250 KM"),
-        allowance: getAllowance("muv", 400),
-      },
-      features: ["Spacious Interior", "AC Vehicle", "Luggage Space", "Professional Driver", "GPS Tracking", "24/7 Support"],
-      popular: false,
-    },
-    {
-      name: "INNOVA",
-      description: "Premium 6+1 AC Vehicle",
-      oneWay: {
-        rate: getRate("innova", "oneway", 20),
-        minDistance: getMinDistance("innova", "oneway", "130 KM"),
-        allowance: getAllowance("innova", 500),
-      },
-      roundTrip: {
-        rate: getRate("innova", "round", 18),
-        minDistance: getMinDistance("innova", "round", "250 KM"),
-        allowance: getAllowance("innova", 500),
-      },
-      features: ["INNOVA 6+1 AC", "Professional Driver", "GPS Navigation", "24/7 Support", "Extra Legroom", "Large Boot Space", "Premium Comfort"],
-      popular: true,
-    },
-    {
-      name: "INNOVA CRYSTA",
-      description: "Luxury 6+1 AC Vehicle",
-      oneWay: {
-        rate: getRate("crysta", "oneway", 23),
-        minDistance: getMinDistance("crysta", "oneway", "130 KM"),
-        allowance: getAllowance("crysta", 500),
-      },
-      roundTrip: {
-        rate: getRate("crysta", "round", 21),
-        minDistance: getMinDistance("crysta", "round", "250 KM"),
-        allowance: getAllowance("crysta", 500),
-      },
-      features: ["INNOVA CRYSTA 6+1 AC", "Professional Driver", "Advanced GPS Navigation", "Premium Sound System", "Multiple USB Ports", "Extra Large Boot Space", "Luxury Comfort Seating", "Leather Upholstery", "Climate Control"],
-      popular: false,
-    },
-  ];
-
+  const firstVehicle = pricingMatrix ? Object.values(pricingMatrix)[0] : null;
   const policyTerms = [
     { title: "Additional Charges", description: "Toll, state permit, parking fees and hill station surcharges are extra and to be paid directly by the customer." },
-    { title: "Long Distance Allowance", description: "For single-day travel exceeding 400 km, an additional driver allowance of ₹600/- applies." },
+    {
+      title: "Long Distance Allowance",
+      description: firstVehicle
+        ? `For single-day travel exceeding 400 km, a driver allowance of ₹${Number(firstVehicle.over_400km_allowance)}/- applies.`
+        : "Long-distance driver allowance applies as per live tariff rules.",
+    },
   ];
 
   const scrollToBooking = () => {
@@ -137,15 +82,35 @@ export default function Pricing() {
         </div>
 
         {/* Pricing Cards Grid */}
-        <div className="grid md:grid-cols-2 gap-8 max-w-6xl mx-auto mb-16">
-          {pricingData.map((vehicle, index) => (
-            <PricingCard 
-              key={index} 
-              vehicle={vehicle} 
-              onBookClick={scrollToBooking} 
-            />
-          ))}
-        </div>
+        {loading ? (
+          <div className="max-w-4xl mx-auto py-12 text-center text-sm font-bold text-muted-foreground">
+            Loading live tariff matrix from database...
+          </div>
+        ) : error || pricingData.length === 0 ? (
+          <div className="max-w-xl mx-auto mb-12 p-6 rounded-2xl bg-destructive/10 border border-destructive/20 text-center space-y-3">
+            <p className="text-sm font-black text-destructive">
+              Unable to load live cab rates from server. Please retry or contact Admin.
+            </p>
+            <button
+              type="button"
+              onClick={loadPricing}
+              className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-black inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Retry Live Pricing</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-8 max-w-6xl mx-auto mb-16">
+            {pricingData.map((vehicle, index) => (
+              <PricingCard 
+                key={index} 
+                vehicle={vehicle} 
+                onBookClick={scrollToBooking} 
+              />
+            ))}
+          </div>
+        )}
 
         {/* Bottom Terms & Policies */}
         <div className="max-w-4xl mx-auto bg-card rounded-2xl border border-border p-6 md:p-8 shadow-card flex flex-col md:flex-row gap-6 md:gap-8 items-start">

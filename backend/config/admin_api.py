@@ -20,6 +20,7 @@ from bookings.driver_auth_api import serialize_driver_kyc_meta, clean_phone, _bu
 from bookings.nvidia_ai_verifier import verify_driver_vehicle_with_nvidia, get_nvidia_config
 from bookings.notifications_service import emit_booking_notification, mask_aadhaar
 from bookings.billing_utils import (
+    PricingNotConfiguredError,
     split_initial_fare_and_allowance,
     get_booking_billing_snapshot,
     apply_booking_billing_update,
@@ -29,100 +30,6 @@ from bookings.partner_utils import parse_partner_booking_text, compute_vehicle_c
 from pricing.models import VehiclePricing
 from analytics.models import AnalyticsEvent
 from website_cms.models import SiteSetting
-
-DEFAULT_DRIVERS = [
-    {
-        'id': 1,
-        'name': 'Murugan K',
-        'phone': '+91 98401 23456',
-        'licenseNumber': 'TN-31-20150001234',
-        'vehicleModel': 'Maruti Suzuki Dzire',
-        'vehicleNumber': 'PY-01-CB-4521',
-        'status': 'active',
-        'documentsApproved': True,
-        'rating': 4.9,
-        'totalTrips': 142,
-    },
-    {
-        'id': 2,
-        'name': 'Senthil Nathan',
-        'phone': '+91 94432 78901',
-        'licenseNumber': 'PY-01-20180005678',
-        'vehicleModel': 'Toyota Innova Crysta',
-        'vehicleNumber': 'PY-01-EF-8902',
-        'status': 'on_duty',
-        'documentsApproved': True,
-        'rating': 5.0,
-        'totalTrips': 210,
-    },
-    {
-        'id': 3,
-        'name': 'Manikandan R',
-        'phone': '+91 97890 12345',
-        'licenseNumber': 'TN-32-20190009012',
-        'vehicleModel': 'Maruti Ertiga MUV',
-        'vehicleNumber': 'TN-31-AZ-6543',
-        'status': 'active',
-        'documentsApproved': True,
-        'rating': 4.8,
-        'totalTrips': 98,
-    },
-    {
-        'id': 4,
-        'name': 'Vijayakumar S',
-        'phone': '+91 90421 65432',
-        'licenseNumber': 'PY-01-20210003456',
-        'vehicleModel': 'Toyota Innova 6+1',
-        'vehicleNumber': 'PY-01-BD-1122',
-        'status': 'pending',
-        'documentsApproved': False,
-        'rating': 4.7,
-        'totalTrips': 12,
-    },
-]
-
-DEFAULT_VEHICLES = [
-    {
-        'id': 1,
-        'category': 'sedan',
-        'modelName': 'Maruti Suzuki Dzire VXI',
-        'registrationNumber': 'PY-01-CB-4521',
-        'assignedDriver': 'Murugan K',
-        'insuranceExpiry': '2027-08-15',
-        'fitnessExpiry': '2028-03-20',
-        'status': 'active',
-    },
-    {
-        'id': 2,
-        'category': 'crysta',
-        'modelName': 'Toyota Innova Crysta ZX 2.4',
-        'registrationNumber': 'PY-01-EF-8902',
-        'assignedDriver': 'Senthil Nathan',
-        'insuranceExpiry': '2027-11-30',
-        'fitnessExpiry': '2028-09-10',
-        'status': 'active',
-    },
-    {
-        'id': 3,
-        'category': 'muv',
-        'modelName': 'Maruti Suzuki Ertiga ZXI',
-        'registrationNumber': 'TN-31-AZ-6543',
-        'assignedDriver': 'Manikandan R',
-        'insuranceExpiry': '2027-04-12',
-        'fitnessExpiry': '2027-12-05',
-        'status': 'active',
-    },
-    {
-        'id': 4,
-        'category': 'innova',
-        'modelName': 'Toyota Innova 2.5V 7-Seater',
-        'registrationNumber': 'PY-01-BD-1122',
-        'assignedDriver': 'Vijayakumar S',
-        'insuranceExpiry': '2026-12-15',
-        'fitnessExpiry': '2027-06-30',
-        'status': 'maintenance',
-    },
-]
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
@@ -303,7 +210,10 @@ def admin_lead_convert(request, pk):
         booking = Booking.objects.select_for_update().filter(lead=lead).first()
         if not booking:
             booking_id = f"PTB-{lead.id + 1000}"
-            base_fare, allowance = split_initial_fare_and_allowance(lead.estimated_fare, lead.vehicle_type)
+            try:
+                base_fare, allowance = split_initial_fare_and_allowance(lead.estimated_fare, lead.vehicle_type)
+            except PricingNotConfiguredError as e:
+                return Response({'success': False, 'serverError': True, 'error': str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
             booking = Booking.objects.create(
                 booking_id=booking_id,
                 lead=lead,
@@ -639,21 +549,6 @@ def admin_drivers_manage(request):
     if request.method == 'GET':
         try:
             drivers = Driver.objects.all().order_by('-created_at')
-            if not drivers.exists():
-                for d in DEFAULT_DRIVERS:
-                    Driver.objects.create(
-                        name=d['name'],
-                        phone=d['phone'],
-                        license_number=d['licenseNumber'],
-                        vehicle_model=d['vehicleModel'],
-                        vehicle_number=d['vehicleNumber'],
-                        status=d['status'],
-                        documents_approved=d['documentsApproved'],
-                        rating=d['rating'],
-                        total_trips=d['totalTrips']
-                    )
-                drivers = Driver.objects.all().order_by('-created_at')
-
             data = []
             for d in drivers:
                 data.append({
@@ -687,7 +582,10 @@ def admin_drivers_manage(request):
                 })
             return Response({'drivers': data})
         except Exception:
-            return Response({'drivers': DEFAULT_DRIVERS})
+            return Response(
+                {'success': False, 'serverError': True, 'error': 'Unable to fetch drivers from database.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
     if request.method == 'POST':
         data = request.data
@@ -856,20 +754,6 @@ def admin_vehicles_manage(request):
     if request.method == 'GET':
         try:
             vehicles = Vehicle.objects.select_related('assigned_driver').all().order_by('-created_at')
-            if not vehicles.exists():
-                for v in DEFAULT_VEHICLES:
-                    d_obj = Driver.objects.filter(name=v['assignedDriver']).first()
-                    Vehicle.objects.create(
-                        category=v['category'],
-                        model_name=v['modelName'],
-                        registration_number=v['registrationNumber'],
-                        assigned_driver=d_obj,
-                        insurance_expiry=v['insuranceExpiry'],
-                        fitness_expiry=v['fitnessExpiry'],
-                        status=v['status']
-                    )
-                vehicles = Vehicle.objects.select_related('assigned_driver').all().order_by('-created_at')
-
             data = []
             expired_count = 0
             expiring_soon_count = 0
@@ -909,10 +793,10 @@ def admin_vehicles_manage(request):
                 },
             })
         except Exception:
-            return Response({
-                'vehicles': DEFAULT_VEHICLES,
-                'expirySummary': {'expiredCount': 0, 'expiringSoonCount': 0, 'compliantCount': len(DEFAULT_VEHICLES), 'totalCount': len(DEFAULT_VEHICLES)},
-            })
+            return Response(
+                {'success': False, 'serverError': True, 'error': 'Unable to fetch vehicles from database.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
     if request.method == 'POST':
         data = request.data
@@ -1034,11 +918,15 @@ def admin_bookings_import(request):
         total_val = round_inr(item.get('totalFare') or item.get('estimatedFare') or 0)
 
         if base_fare_val is None or str(base_fare_val).strip() == '':
-            base_fare, allowance = split_initial_fare_and_allowance(
-                max(0, total_val - toll_val - other_val),
-                vehicle_type,
-                allowance_val if allowance_val not in (None, '') else None,
-            )
+            try:
+                base_fare, allowance = split_initial_fare_and_allowance(
+                    max(0, total_val - toll_val - other_val),
+                    vehicle_type,
+                    allowance_val if allowance_val not in (None, '') else None,
+                )
+            except PricingNotConfiguredError as e:
+                errors.append({'row': idx + 1, 'error': str(e)})
+                continue
         else:
             base_fare = round_inr(base_fare_val)
             allowance = round_inr(allowance_val if allowance_val not in (None, '') else 0)
@@ -1715,6 +1603,30 @@ def admin_customer_reset_password(request, pk):
     customer.save(update_fields=['password_hash', 'session_token'])
     emit_booking_notification('customer_password_reset', actor=f"admin:{request.user.username}", extra={'customerId': customer.id})
     return Response({'success': True, 'message': f'Password updated for {customer.name} ({customer.phone}).'})
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def public_site_config(request):
+    """Serve SiteSetting contact details strictly from PostgreSQL."""
+    try:
+        setting = SiteSetting.objects.first()
+        if not setting:
+            return Response(
+                {'success': False, 'serverError': True, 'error': 'Site settings not configured in database.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response({
+            'success': True,
+            'contactPhone': setting.contact_phone,
+            'contactWhatsapp': setting.contact_whatsapp,
+            'officeAddress': setting.office_address,
+        })
+    except Exception:
+        return Response(
+            {'success': False, 'serverError': True, 'error': 'Unable to fetch site configuration from database.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
 
 
 @api_view(['GET'])

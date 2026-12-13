@@ -70,7 +70,16 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
       _phoneCtrl.text = (s['contactPhone'] ?? '').toString();
       _waCtrl.text = (s['contactWhatsapp'] ?? '').toString();
       _addressCtrl.text = (s['officeAddress'] ?? '').toString();
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to load settings & customer list from server.'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
+    }
     if (mounted) setState(() => _loading = false);
   }
 
@@ -81,7 +90,16 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
           .read(adminRepositoryProvider)
           .fetchCustomers(search: _custSearchCtrl.text);
       if (mounted) setState(() => _customers = rows);
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Customer search failed — check server connection.'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
+    }
     if (mounted) setState(() => _loadingCustomers = false);
   }
 

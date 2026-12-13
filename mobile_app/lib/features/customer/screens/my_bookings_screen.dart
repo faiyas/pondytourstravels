@@ -15,6 +15,7 @@ class MyBookingsScreen extends ConsumerStatefulWidget {
 
 class _MyBookingsScreenState extends ConsumerState<MyBookingsScreen> {
   bool _loading = true;
+  String? _loadError;
   String _filter = 'all';
   List<Map<String, dynamic>> _trips = [];
 
@@ -25,11 +26,18 @@ class _MyBookingsScreenState extends ConsumerState<MyBookingsScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
       final list = await ref.read(customerRepositoryProvider).fetchMyBookings();
       if (mounted) setState(() => _trips = list);
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loadError = 'Unable to load trips from server. Pull down to retry or contact Admin.');
+      }
+    }
     if (mounted) setState(() => _loading = false);
   }
 
@@ -189,7 +197,23 @@ class _MyBookingsScreenState extends ConsumerState<MyBookingsScreen> {
             onRefresh: _load,
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : shownTrips.isEmpty
+                : _loadError != null
+                    ? ListView(
+                        padding: const EdgeInsets.all(24),
+                        children: [
+                          const SizedBox(height: 60),
+                          Text(_loadError!, textAlign: TextAlign.center, style: const TextStyle(color: AppTheme.danger, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 10),
+                          Center(
+                            child: OutlinedButton.icon(
+                              onPressed: _load,
+                              icon: const Icon(Icons.refresh, size: 16),
+                              label: const Text('Retry'),
+                            ),
+                          ),
+                        ],
+                      )
+                    : shownTrips.isEmpty
                     ? ListView(
                         children: const [
                           SizedBox(height: 120),

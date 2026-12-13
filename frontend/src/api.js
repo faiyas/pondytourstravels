@@ -9,61 +9,71 @@ const API_BASE =
     : "https://8001-agq5qlr2uletnjyzudtddvxrdq.instabox.tech";
 
 /**
- * Fallback local pricing matrix in case backend API is unreachable
+ * Emit global server/database connection error event for ServerErrorModal
  */
-export const DEFAULT_PRICING_MATRIX = {
-  sedan: {
-    name: "Sedan (Dzire / Etios)",
-    oneway: 14,
-    round: 12,
-    minOnewayKm: 130,
-    minRoundKm: 250,
-    driverAllowance: 400,
-    over400Allowance: 600,
-  },
-  muv: {
-    name: "MUV / SUV (Ertiga)",
-    oneway: 19,
-    round: 16,
-    minOnewayKm: 130,
-    minRoundKm: 250,
-    driverAllowance: 400,
-    over400Allowance: 600,
-  },
-  innova: {
-    name: "Innova 6+1",
-    oneway: 20,
-    round: 18,
-    minOnewayKm: 130,
-    minRoundKm: 250,
-    driverAllowance: 500,
-    over400Allowance: 600,
-  },
-  crysta: {
-    name: "Innova Crysta Luxury",
-    oneway: 23,
-    round: 21,
-    minOnewayKm: 130,
-    minRoundKm: 250,
-    driverAllowance: 500,
-    over400Allowance: 600,
-  },
-};
+export function emitServerError(detail = {}) {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("pondy:server-error", { detail }));
+  }
+}
 
 /**
- * Fetch live pricing matrix from Django Backend
+ * Fetch wrapper that automatically surfaces 5xx / network errors to Admin contact popup
+ */
+async function safeFetch(url, options = {}) {
+  try {
+    const res = await fetch(url, options);
+    if (res.status >= 500) {
+      let msg = "Database or backend server error occurred.";
+      try {
+        const clone = res.clone();
+        const body = await clone.json();
+        if (body?.error) msg = body.error;
+      } catch {
+        // non-JSON 502/503 HTML response
+      }
+      emitServerError({ status: res.status, message: msg, endpoint: url });
+    }
+    return res;
+  } catch (err) {
+    emitServerError({
+      status: "OFFLINE",
+      message: "Unable to connect to Pondy Tours Server. Please check your internet connection or contact Admin.",
+      endpoint: url,
+    });
+    throw err;
+  }
+}
+
+/**
+ * Fetch live pricing matrix strictly from PostgreSQL (no hardcoded fallback)
  */
 export async function getPricingMatrix() {
   try {
-    const res = await fetch(`${API_BASE}/api/pricing/`, {
+    const res = await safeFetch(`${API_BASE}/api/pricing/`, {
       headers: { "Content-Type": "application/json" },
     });
-    if (!res.ok) throw new Error("Failed to fetch live pricing");
     const data = await res.json();
+    if (!res.ok || data?.serverError) return null;
     return data;
   } catch (err) {
-    console.warn("Backend pricing API unreachable, using fallback matrix:", err);
-    return DEFAULT_PRICING_MATRIX;
+    console.error("Live pricing API error:", err);
+    return null;
+  }
+}
+
+/**
+ * Fetch public SiteSetting configuration strictly from PostgreSQL
+ */
+export async function fetchPublicConfig() {
+  try {
+    const res = await safeFetch(`${API_BASE}/api/config/public/`, {
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
   }
 }
 
@@ -72,7 +82,7 @@ export async function getPricingMatrix() {
  */
 export async function createLeadEnquiry(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/leads/enquiry/`, {
+    const res = await safeFetch(`${API_BASE}/api/leads/enquiry/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -94,7 +104,7 @@ export async function createLeadEnquiry(payload) {
 export async function markWhatsAppClicked(leadId) {
   if (!leadId) return;
   try {
-    await fetch(`${API_BASE}/api/leads/${leadId}/whatsapp-click/`, {
+    await safeFetch(`${API_BASE}/api/leads/${leadId}/whatsapp-click/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
@@ -108,7 +118,7 @@ export async function markWhatsAppClicked(leadId) {
  */
 export async function trackAnalyticsEvent(eventType, pagePath = window.location.pathname, metadata = {}) {
   try {
-    await fetch(`${API_BASE}/api/analytics/track/`, {
+    await safeFetch(`${API_BASE}/api/analytics/track/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -163,7 +173,7 @@ function getAuthHeaders() {
 
 export async function adminLogin(username, password) {
   try {
-    const res = await fetch(`${API_BASE}/api/auth/login/`, {
+    const res = await safeFetch(`${API_BASE}/api/auth/login/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
@@ -181,7 +191,7 @@ export async function adminLogin(username, password) {
 
 export async function fetchAdminStats() {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/stats/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/stats/`, {
       headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error("Failed to load dashboard metrics");
@@ -213,7 +223,7 @@ export async function fetchAdminLeads(status = "all", search = "", source = "all
 
 export async function updateLeadStatus(leadId, newStatus) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/leads/${leadId}/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/leads/${leadId}/`, {
       method: "PATCH",
       headers: getAuthHeaders(),
       body: JSON.stringify({ status: newStatus }),
@@ -226,7 +236,7 @@ export async function updateLeadStatus(leadId, newStatus) {
 
 export async function convertLeadToBooking(leadId) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/leads/${leadId}/convert/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/leads/${leadId}/convert/`, {
       method: "POST",
       headers: getAuthHeaders(),
     });
@@ -256,7 +266,7 @@ export async function fetchAdminBookings(status = "all", source = "all") {
 
 export async function updateBookingDetails(bookingDbId, payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/bookings/${bookingDbId}/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/bookings/${bookingDbId}/`, {
       method: "PATCH",
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
@@ -269,7 +279,7 @@ export async function updateBookingDetails(bookingDbId, payload) {
 
 export async function fetchAdminPricing() {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/pricing/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/pricing/`, {
       headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error("Failed to fetch vehicle pricing");
@@ -283,7 +293,7 @@ export async function fetchAdminPricing() {
 
 export async function saveAdminPricing(pricingList) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/pricing/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/pricing/`, {
       method: "PUT",
       headers: getAuthHeaders(),
       body: JSON.stringify({ pricing: pricingList }),
@@ -300,7 +310,7 @@ export async function saveAdminPricing(pricingList) {
 
 export async function fetchAdminDrivers() {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/drivers/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/drivers/`, {
       headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error("Failed to fetch drivers");
@@ -314,7 +324,7 @@ export async function fetchAdminDrivers() {
 
 export async function createAdminDriver(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/drivers/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/drivers/`, {
       method: "POST",
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
@@ -327,7 +337,7 @@ export async function createAdminDriver(payload) {
 
 export async function updateAdminDriver(driverId, payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/drivers/${driverId}/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/drivers/${driverId}/`, {
       method: "PATCH",
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
@@ -340,7 +350,7 @@ export async function updateAdminDriver(driverId, payload) {
 
 export async function deleteAdminDriver(driverId) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/drivers/${driverId}/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/drivers/${driverId}/`, {
       method: "DELETE",
       headers: getAuthHeaders(),
     });
@@ -352,7 +362,7 @@ export async function deleteAdminDriver(driverId) {
 
 export async function runAdminDriverAiVerify(driverId) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/drivers/${driverId}/ai-verify/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/drivers/${driverId}/ai-verify/`, {
       method: "POST",
       headers: getAuthHeaders(),
     });
@@ -364,7 +374,7 @@ export async function runAdminDriverAiVerify(driverId) {
 
 export async function fetchAdminSettings() {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/settings/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/settings/`, {
       headers: getAuthHeaders(),
     });
     return await res.json();
@@ -375,7 +385,7 @@ export async function fetchAdminSettings() {
 
 export async function updateAdminSettings(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/settings/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/settings/`, {
       method: "PATCH",
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
@@ -392,7 +402,7 @@ export async function updateAdminSettings(payload) {
 
 export async function fetchAdminVehicles() {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/vehicles/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/vehicles/`, {
       headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error("Failed to fetch vehicles");
@@ -406,7 +416,7 @@ export async function fetchAdminVehicles() {
 
 export async function fetchAdminFleetData() {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/vehicles/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/vehicles/`, {
       headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error("Failed to fetch fleet vehicles");
@@ -419,7 +429,7 @@ export async function fetchAdminFleetData() {
 
 export async function parsePartnerRideText(text) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/bookings/parse-text/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/bookings/parse-text/`, {
       method: "POST",
       headers: getAuthHeaders(),
       body: JSON.stringify({ text }),
@@ -432,7 +442,7 @@ export async function parsePartnerRideText(text) {
 
 export async function importPartnerBookings(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/bookings/import/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/bookings/import/`, {
       method: "POST",
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
@@ -445,7 +455,7 @@ export async function importPartnerBookings(payload) {
 
 export async function createAdminVehicle(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/vehicles/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/vehicles/`, {
       method: "POST",
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
@@ -458,7 +468,7 @@ export async function createAdminVehicle(payload) {
 
 export async function updateAdminVehicle(vehicleId, payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/vehicles/${vehicleId}/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/vehicles/${vehicleId}/`, {
       method: "PATCH",
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
@@ -471,7 +481,7 @@ export async function updateAdminVehicle(vehicleId, payload) {
 
 export async function deleteAdminVehicle(vehicleId) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/vehicles/${vehicleId}/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/vehicles/${vehicleId}/`, {
       method: "DELETE",
       headers: getAuthHeaders(),
     });
@@ -592,7 +602,7 @@ function getDriverAuthHeaders() {
 
 export async function driverRegister(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/driver/register/`, {
+    const res = await safeFetch(`${API_BASE}/api/driver/register/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -605,7 +615,7 @@ export async function driverRegister(payload) {
 
 export async function driverLogin(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/driver/login/`, {
+    const res = await safeFetch(`${API_BASE}/api/driver/login/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -618,7 +628,7 @@ export async function driverLogin(payload) {
 
 export async function driverResetPassword(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/driver/reset-password/`, {
+    const res = await safeFetch(`${API_BASE}/api/driver/reset-password/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -631,7 +641,7 @@ export async function driverResetPassword(payload) {
 
 export async function fetchDriverProfile() {
   try {
-    const res = await fetch(`${API_BASE}/api/driver/profile/`, {
+    const res = await safeFetch(`${API_BASE}/api/driver/profile/`, {
       headers: getDriverAuthHeaders(),
     });
     return await res.json();
@@ -642,7 +652,7 @@ export async function fetchDriverProfile() {
 
 export async function updateDriverProfile(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/driver/profile/update/`, {
+    const res = await safeFetch(`${API_BASE}/api/driver/profile/update/`, {
       method: "POST",
       headers: getDriverAuthHeaders(),
       body: JSON.stringify(payload),
@@ -664,7 +674,7 @@ export async function submitDriverDocuments(payload, kycFiles = {}) {
       });
     }
 
-    const res = await fetch(`${API_BASE}/api/driver/documents/submit/`, {
+    const res = await safeFetch(`${API_BASE}/api/driver/documents/submit/`, {
       method: "POST",
       headers: getDriverAuthHeaders(),
       body: JSON.stringify({
@@ -680,7 +690,7 @@ export async function submitDriverDocuments(payload, kycFiles = {}) {
 
 export async function fetchDriverDuties() {
   try {
-    const res = await fetch(`${API_BASE}/api/driver/duties/`, {
+    const res = await safeFetch(`${API_BASE}/api/driver/duties/`, {
       headers: getDriverAuthHeaders(),
     });
     return await res.json();
@@ -691,7 +701,7 @@ export async function fetchDriverDuties() {
 
 export async function updateDriverDutyStatus(dutyId, newStatus, extraPayload = {}) {
   try {
-    const res = await fetch(`${API_BASE}/api/driver/duties/${dutyId}/status/`, {
+    const res = await safeFetch(`${API_BASE}/api/driver/duties/${dutyId}/status/`, {
       method: "POST",
       headers: getDriverAuthHeaders(),
       body: JSON.stringify({ status: newStatus, ...extraPayload }),
@@ -704,7 +714,7 @@ export async function updateDriverDutyStatus(dutyId, newStatus, extraPayload = {
 
 export async function updateDriverLiveLocation(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/driver/location/`, {
+    const res = await safeFetch(`${API_BASE}/api/driver/location/`, {
       method: "POST",
       headers: getDriverAuthHeaders(),
       body: JSON.stringify(payload),
@@ -747,7 +757,7 @@ export function getCustomerUser() {
 
 export async function customerRegister(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/register/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/register/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -760,7 +770,7 @@ export async function customerRegister(payload) {
 
 export async function customerLogin(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/login/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/login/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -773,7 +783,7 @@ export async function customerLogin(payload) {
 
 export async function customerResetPassword(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/reset-password/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/reset-password/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -794,7 +804,7 @@ function getCustomerAuthHeaders() {
 
 export async function fetchCustomerBookings() {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/bookings/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/bookings/`, {
       headers: getCustomerAuthHeaders(),
     });
     return await res.json();
@@ -805,7 +815,7 @@ export async function fetchCustomerBookings() {
 
 export async function customerCancelBooking(bookingId, reason) {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/bookings/${bookingId}/cancel/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/bookings/${bookingId}/cancel/`, {
       method: "POST",
       headers: getCustomerAuthHeaders(),
       body: JSON.stringify({ reason }),
@@ -818,7 +828,7 @@ export async function customerCancelBooking(bookingId, reason) {
 
 export async function customerSubmitFeedback(bookingId, rating, feedback) {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/bookings/${bookingId}/feedback/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/bookings/${bookingId}/feedback/`, {
       method: "POST",
       headers: getCustomerAuthHeaders(),
       body: JSON.stringify({ rating, feedback }),
@@ -831,7 +841,7 @@ export async function customerSubmitFeedback(bookingId, rating, feedback) {
 
 export async function trackCustomerDriverLocation(bookingId) {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/bookings/${bookingId}/track/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/bookings/${bookingId}/track/`, {
       headers: getCustomerAuthHeaders(),
     });
     return await res.json();
@@ -842,7 +852,7 @@ export async function trackCustomerDriverLocation(bookingId) {
 
 export async function fetchCustomerProfile() {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/profile/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/profile/`, {
       headers: getCustomerAuthHeaders(),
     });
     return await res.json();
@@ -853,7 +863,7 @@ export async function fetchCustomerProfile() {
 
 export async function updateCustomerProfile(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/profile/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/profile/`, {
       method: "PATCH",
       headers: getCustomerAuthHeaders(),
       body: JSON.stringify(payload),
@@ -866,7 +876,7 @@ export async function updateCustomerProfile(payload) {
 
 export async function deleteCustomerAccount(payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/customer/profile/`, {
+    const res = await safeFetch(`${API_BASE}/api/customer/profile/`, {
       method: "DELETE",
       headers: getCustomerAuthHeaders(),
       body: JSON.stringify(payload),
@@ -890,7 +900,7 @@ export async function fetchAdminCustomers(search = "") {
 
 export async function resetAdminCustomerPassword(customerId, newPassword) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/customers/${customerId}/reset-password/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/customers/${customerId}/reset-password/`, {
       method: "POST",
       headers: getAuthHeaders(),
       body: JSON.stringify({ newPassword }),
@@ -903,7 +913,7 @@ export async function resetAdminCustomerPassword(customerId, newPassword) {
 
 export async function adminActAsDriver(payload = {}) {
   try {
-    const res = await fetch(`${API_BASE}/api/admin/act-as-driver/`, {
+    const res = await safeFetch(`${API_BASE}/api/admin/act-as-driver/`, {
       method: "POST",
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),

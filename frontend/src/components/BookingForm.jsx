@@ -5,7 +5,6 @@ import {
   createLeadEnquiry, 
   markWhatsAppClicked, 
   getPricingMatrix, 
-  DEFAULT_PRICING_MATRIX, 
   trackAnalyticsEvent,
   isCustomerLoggedIn,
   getCustomerUser
@@ -35,7 +34,9 @@ const POPULAR_ROUTES = ["Chennai", "Bangalore", "Coimbatore", "Madurai"];
 
 export default function BookingForm() {
   const location = useLocation();
-  const [pricingMatrix, setPricingMatrix] = useState(DEFAULT_PRICING_MATRIX);
+  const [pricingMatrix, setPricingMatrix] = useState(null);
+  const [loadingPricing, setLoadingPricing] = useState(true);
+  const [pricingError, setPricingError] = useState(false);
   const [formData, setFormData] = useState({
     tripType: "oneway",
     pickup: "",
@@ -67,13 +68,20 @@ export default function BookingForm() {
     }
   }, []);
 
-  useEffect(() => {
-    async function loadPricing() {
-      const matrix = await getPricingMatrix();
-      if (matrix && Object.keys(matrix).length > 0) {
-        setPricingMatrix(matrix);
-      }
+  const loadPricing = async () => {
+    setLoadingPricing(true);
+    setPricingError(false);
+    const matrix = await getPricingMatrix();
+    if (matrix && Object.keys(matrix).length > 0) {
+      setPricingMatrix(matrix);
+    } else {
+      setPricingMatrix(null);
+      setPricingError(true);
     }
+    setLoadingPricing(false);
+  };
+
+  useEffect(() => {
     loadPricing();
   }, []);
 
@@ -351,17 +359,25 @@ export default function BookingForm() {
 
         const tripDistanceKm = formData.tripType === "round" ? oneWayDistanceKm * 2 : oneWayDistanceKm;
 
-        if (formData.tripType === "oneway" && tripDistanceKm < 130) {
+        const vehicleConfig = pricingMatrix?.[formData.vehicleType];
+        if (!vehicleConfig) {
+          toast.error("Live vehicle pricing is unavailable. Please retry or contact Admin.");
+          return false;
+        }
+        const minOnewayKm = Number(vehicleConfig.min_oneway_km ?? 0);
+        const minRoundKm = Number(vehicleConfig.min_roundtrip_km ?? 0);
+
+        if (formData.tripType === "oneway" && minOnewayKm > 0 && tripDistanceKm < minOnewayKm) {
           setDistance("");
           setEstimatedFare("");
-          toast.error("One-way distance is less than the minimum limit (130 km). Please contact us or change the locations.", { duration: 6000 });
+          toast.error(`One-way distance is less than the minimum limit (${minOnewayKm} km). Please contact us or change the locations.`, { duration: 6000 });
           return false;
         }
 
-        if (formData.tripType === "round" && tripDistanceKm < 250) {
+        if (formData.tripType === "round" && minRoundKm > 0 && tripDistanceKm < minRoundKm) {
           setDistance("");
           setEstimatedFare("");
-          toast.error("Round trip distance is less than the minimum limit (250 km). Please contact us or change the locations.", { duration: 6000 });
+          toast.error(`Round trip distance is less than the minimum limit (${minRoundKm} km). Please contact us or change the locations.`, { duration: 6000 });
           return false;
         }
 
@@ -375,19 +391,16 @@ export default function BookingForm() {
         const roundedDistance = Math.round(tripDistanceKm);
         setDistance(String(roundedDistance));
 
-        // 3. Compute Fare based on configured vehicle rates and allowances
-        const vehicleConfig = pricingMatrix[formData.vehicleType] || DEFAULT_PRICING_MATRIX[formData.vehicleType] || { oneway: 14, driverAllowance: 400 };
-        const ratePerKm = vehicleConfig.oneway_rate || vehicleConfig.oneway || 14;
-        let driverAllowance = vehicleConfig.driver_allowance || vehicleConfig.driverAllowance || 400;
+        // 3. Compute Fare strictly from database vehicle pricing
+        const ratePerKm = Number(vehicleConfig.oneway_rate);
+        let driverAllowance = Number(vehicleConfig.driver_allowance);
 
-        // Apply single-day long-distance allowance surcharge (> 400 km)
-        if (oneWayDistanceKm > 400) {
-          driverAllowance += (vehicleConfig.over_400km_allowance || vehicleConfig.over400Allowance || 600);
+        if (oneWayDistanceKm > 400 && vehicleConfig.over_400km_allowance != null) {
+          driverAllowance += Number(vehicleConfig.over_400km_allowance);
         }
 
         let baseFare = oneWayDistanceKm * ratePerKm + driverAllowance;
 
-        // Double for round trips
         if (formData.tripType === "round") {
           baseFare = baseFare * 2;
         }
@@ -701,6 +714,14 @@ ${formData.requirements ? `Special Requirements: ${formData.requirements}` : ""}
 
             {/* Form Card */}
             <div className="bg-card/90 backdrop-blur-md rounded-lg shadow-premium border border-border overflow-hidden dark:bg-card/95 dark:border-white/10">
+            {pricingError && (
+              <div className="bg-destructive/10 border-b border-destructive/20 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-destructive">
+                <span>Live cab rates unavailable from server. Contact Admin (+91 63740 70342 / +91 90252 32453).</span>
+                <button type="button" onClick={loadPricing} className="px-3 py-1 rounded-lg bg-destructive text-white font-black">
+                  Retry Rates
+                </button>
+              </div>
+            )}
             {/* Form Tabs */}
             <div className="grid grid-cols-2 bg-muted p-1.5 gap-1.5 border-b border-border">
               <button
@@ -895,22 +916,23 @@ ${formData.requirements ? `Special Requirements: ${formData.requirements}` : ""}
                       <select
                         value={formData.vehicleType}
                         onChange={(e) => handleInputChange("vehicleType", e.target.value)}
-                        className="w-full pl-11 pr-4 py-2.5 sm:py-3.5 bg-background border border-border rounded-xl text-foreground font-semibold focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition-all appearance-none cursor-pointer"
+                        disabled={loadingPricing || pricingError}
+                        className="w-full pl-11 pr-4 py-2.5 sm:py-3.5 bg-background border border-border rounded-xl text-foreground font-semibold focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition-all appearance-none cursor-pointer disabled:opacity-60"
                         required
                       >
-                        <option value="">Choose Vehicle...</option>
-                        <option value="sedan">
-                          Sedan (₹{pricingMatrix.sedan?.oneway_rate || pricingMatrix.sedan?.oneway || 14}/km)
+                        <option value="">
+                          {loadingPricing
+                            ? "Loading live cab rates..."
+                            : pricingError
+                            ? "Rates unavailable — Contact Admin"
+                            : "Choose Vehicle..."}
                         </option>
-                        <option value="muv">
-                          MUV/SUV Ertiga (₹{pricingMatrix.muv?.oneway_rate || pricingMatrix.muv?.oneway || 19}/km)
-                        </option>
-                        <option value="innova">
-                          Innova (₹{pricingMatrix.innova?.oneway_rate || pricingMatrix.innova?.oneway || 20}/km)
-                        </option>
-                        <option value="crysta">
-                          Innova Crysta (₹{pricingMatrix.crysta?.oneway_rate || pricingMatrix.crysta?.oneway || 23}/km)
-                        </option>
+                        {pricingMatrix &&
+                          Object.entries(pricingMatrix).map(([code, v]) => (
+                            <option key={code} value={code}>
+                              {v.name} (₹{Number(v.oneway_rate)}/km)
+                            </option>
+                          ))}
                       </select>
                     </div>
                   </div>
@@ -1111,7 +1133,7 @@ ${formData.requirements ? `Special Requirements: ${formData.requirements}` : ""}
 
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || loadingPricing || pricingError}
                     className="w-full md:w-auto bg-gradient-to-r from-accent to-accent/90 hover:from-accent/95 hover:to-accent text-accent-foreground font-black px-6 py-3.5 md:px-10 md:py-4 rounded-lg flex items-center justify-center gap-2.5 text-base btn-3d shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                 >
                   {loading ? (

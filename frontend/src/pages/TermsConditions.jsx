@@ -1,45 +1,63 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 import ScrollToTop from "../components/ScrollToTop";
 import WhatsAppFloat from "../components/WhatsAppFloat";
 import SEO from "../components/SEO";
+import { getPricingMatrix } from "../api";
 import { FileText, ArrowLeft, ShieldAlert, Award, Compass, IndianRupee } from "lucide-react";
 import { Link } from "react-router-dom";
 
 export default function TermsConditions() {
-  // Scroll to top on load
+  const [pricing, setPricing] = useState(null);
+
+  // Scroll to top & load live DB tariff policies on load
   useEffect(() => {
     window.scrollTo(0, 0);
+    getPricingMatrix().then((res) => {
+      if (res && Object.keys(res).length > 0) setPricing(res);
+    });
   }, []);
+
+  const entries = pricing ? Object.values(pricing) : [];
+  const first = entries[0];
 
   const termsList = [
     {
       icon: Compass,
       title: "Minimum Distance Policy",
-      items: [
-        "Minimum one-way drop distance: 130 km for all vehicles.",
-        "Minimum round-trip distance: 250 km per day threshold.",
-      ],
+      items: first
+        ? [
+            `Minimum one-way drop distance: ${first.min_oneway_km} km for all vehicles.`,
+            `Minimum round-trip distance: ${first.min_roundtrip_km} km per day threshold.`,
+          ]
+        : [
+            "Minimum one-way & round-trip distance limits apply as configured in the live tariff matrix.",
+          ],
     },
     {
       icon: IndianRupee,
       title: "Driver Allowance",
-      items: [
-        "Sedan / Hatchback vehicles: ₹400/- daily driver allowance.",
-        "SUV / Ertiga / Innova: ₹400/- driver allowance.",
-        "Premium Innova Crysta: ₹500/- driver allowance.",
-        "For travel single-day limits exceeding 400 km: ₹600/- driver allowance.",
-      ],
+      items: entries.length > 0
+        ? [
+            ...entries.map(
+              (v) =>
+                `${v.name}: ₹${Number(v.driver_allowance)}/- daily bata (₹${Number(v.over_400km_allowance)}/- if exceeding 400 km/day).`
+            ),
+          ]
+        : ["Daily driver allowance applies as per the live cab category selected during booking."],
     },
     {
       icon: Award,
-      title: "Hill Station Charges",
-      items: [
-        "Mini & Sedan segment: ₹400/- additional permit.",
-        "MUV & SUV (Ertiga / Innova) segment: ₹600/- permit.",
-        "Note: Hill station charges are not applicable for round-trip packages.",
-      ],
+      title: "Hill Station & Permit Charges",
+      items: entries.length > 0
+        ? [
+            ...entries
+              .filter((v) => Number(v.hill_station_surcharge) > 0)
+              .map((v) => `${v.name}: ₹${Number(v.hill_station_surcharge)}/- hill station surcharge.`),
+            "Note: Hill station & permit rules follow live tariff configuration at trip confirmation.",
+          ]
+        : ["Hill station surcharge and permit rules apply as per the live tariff schedule."],
     },
     {
       icon: ShieldAlert,

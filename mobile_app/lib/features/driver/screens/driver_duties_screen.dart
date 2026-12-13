@@ -14,6 +14,7 @@ class DriverDutiesScreen extends ConsumerStatefulWidget {
 
 class _DriverDutiesScreenState extends ConsumerState<DriverDutiesScreen> {
   bool _loading = true;
+  String? _loadError;
   bool _isEligible = true;
   String? _message;
   List<Map<String, dynamic>> _duties = [];
@@ -26,7 +27,10 @@ class _DriverDutiesScreenState extends ConsumerState<DriverDutiesScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
       final res = await ref.read(driverRepositoryProvider).fetchDuties();
       _isEligible = res['isEligible'] != false;
@@ -37,7 +41,11 @@ class _DriverDutiesScreenState extends ConsumerState<DriverDutiesScreen> {
       } else {
         _duties = [];
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loadError = 'Unable to load duties from server. Pull down to retry or contact Admin.');
+      }
+    }
     if (mounted) setState(() => _loading = false);
   }
 
@@ -273,6 +281,20 @@ class _DriverDutiesScreenState extends ConsumerState<DriverDutiesScreen> {
             const Padding(
               padding: EdgeInsets.all(32),
               child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_loadError != null)
+            Card(
+              color: const Color(0xFFFEF2F2),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  children: [
+                    Text(_loadError!, textAlign: TextAlign.center, style: const TextStyle(color: AppTheme.danger, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh, size: 16), label: const Text('Retry')),
+                  ],
+                ),
+              ),
             )
           else if (shown.isEmpty)
             const Card(

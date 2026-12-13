@@ -45,7 +45,16 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
           _pricing = pricing;
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Server error loading fleet & pricing data.'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
+    }
     if (mounted) setState(() => _loading = false);
   }
 

@@ -48,7 +48,16 @@ class _AdminLiveMapScreenState extends ConsumerState<AdminLiveMapScreen> {
           _drivers = raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to refresh live cab map from server.'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
+    }
     if (mounted) setState(() => _loading = false);
   }
 

@@ -55,7 +55,16 @@ class _CustomerProfileScreenState extends ConsumerState<CustomerProfileScreen> {
         _emailCtrl.text = (c['email'] ?? '').toString();
         _totalBookings = (c['totalBookings'] as num? ?? 0).toInt();
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to load customer profile from server.'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
+    }
     if (mounted) setState(() => _loading = false);
   }
 

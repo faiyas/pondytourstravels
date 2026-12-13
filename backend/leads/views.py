@@ -6,7 +6,12 @@ from django.utils import timezone
 from datetime import datetime
 from .models import Lead
 from bookings.models import Booking
-from bookings.billing_utils import compute_quoted_fare, split_initial_fare_and_allowance, round_inr
+from bookings.billing_utils import (
+    PricingNotConfiguredError,
+    compute_quoted_fare,
+    split_initial_fare_and_allowance,
+    round_inr,
+)
 from bookings.notifications_service import emit_booking_notification
 
 
@@ -100,6 +105,8 @@ def create_lead(request):
             'pricingSnapshot': quote['pricingSnapshot'],
             'message': 'Enquiry saved successfully in PostgreSQL.'
         }, status=status.HTTP_201_CREATED)
+    except PricingNotConfiguredError as e:
+        return Response({'success': False, 'serverError': True, 'error': str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     except Exception as e:
         return Response({'success': False, 'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 

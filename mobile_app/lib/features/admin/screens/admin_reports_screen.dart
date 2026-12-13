@@ -34,7 +34,16 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
             source: _source,
           );
       if (mounted) setState(() => _data = res);
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to load reports from server.'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
+    }
     if (mounted) setState(() => _loading = false);
   }
 

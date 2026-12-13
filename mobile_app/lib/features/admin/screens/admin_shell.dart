@@ -34,10 +34,10 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     }
 
     final nameCtrl = TextEditingController(
-      text: session.displayName.isNotEmpty ? '${session.displayName} (Owner)' : 'Owner Driver',
+      text: session.displayName.isNotEmpty ? '${session.displayName} (Owner)' : '',
     );
-    final phoneCtrl = TextEditingController(text: '9025232453');
-    final modelCtrl = TextEditingController(text: 'Swift Dzire');
+    final phoneCtrl = TextEditingController();
+    final modelCtrl = TextEditingController();
     final numberCtrl = TextEditingController();
     final dlCtrl = TextEditingController();
     String category = 'sedan';

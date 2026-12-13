@@ -1,22 +1,15 @@
 """
 Shared trip billing & settlement utilities for Pondy Tours & Travels.
 
-Ensures consistent integer-rounded INR (₹) calculations across:
-- Website enquiry creation (`leads/views.py`)
-- Driver trip start (`base_fare` + `driver_allowance`) & closing (`toll_charges` + `other_charges`)
-- Admin Dispatch Voucher edits (`admin_api.py`)
-- Customer trip receipts (`driver_auth_api.py`)
+100% Database-Driven: All rates and allowances are read strictly from `pricing.VehiclePricing`.
+No hardcoded fallback tariffs exist in runtime billing logic.
 """
 
 from pricing.models import VehiclePricing
 
-DEFAULT_ALLOWANCE_BY_VEHICLE = {
-    "sedan": 400,
-    "muv": 400,
-    "ertiga": 400,
-    "innova": 500,
-    "crysta": 500,
-}
+
+class PricingNotConfiguredError(Exception):
+    """Raised when active pricing is missing in the PostgreSQL VehiclePricing table."""
 
 
 def round_inr(value):
@@ -27,31 +20,35 @@ def round_inr(value):
         return 0
 
 
-DEFAULT_RATES_BY_VEHICLE = {
-    "sedan": {"oneway": 15.0, "round": 12.0, "min_oneway": 130, "min_round": 250, "allowance": 400, "over400": 600},
-    "muv": {"oneway": 19.0, "round": 16.0, "min_oneway": 130, "min_round": 250, "allowance": 400, "over400": 600},
-    "ertiga": {"oneway": 19.0, "round": 16.0, "min_oneway": 130, "min_round": 250, "allowance": 400, "over400": 600},
-    "innova": {"oneway": 20.0, "round": 18.0, "min_oneway": 130, "min_round": 250, "allowance": 500, "over400": 700},
-    "crysta": {"oneway": 23.0, "round": 21.0, "min_oneway": 130, "min_round": 250, "allowance": 500, "over400": 700},
-}
+def _get_pricing_row(vehicle_type):
+    code = (vehicle_type or "").strip().lower()
+    if not code:
+        raise PricingNotConfiguredError("Vehicle category is required.")
+    vp = VehiclePricing.objects.filter(vehicle_code__iexact=code, is_active=True).first()
+    if not vp:
+        vp = VehiclePricing.objects.filter(vehicle_code__iexact=code).first()
+    if not vp:
+        raise PricingNotConfiguredError(
+            f"Pricing for '{code}' is not configured in database. Please contact Admin."
+        )
+    return vp
 
 
 def compute_quoted_fare(trip_type, vehicle_type, distance_km=0):
     """
-    Calculate canonical fare on the backend using VehiclePricing rates and return an immutable pricing snapshot.
-    Prevents client-side fare tampering and freezes historical quotes against future tariff edits.
+    Calculate canonical fare on the backend strictly from VehiclePricing in DB
+    and return an immutable pricing snapshot.
     """
     t_type = "round" if str(trip_type or "").lower().startswith("round") else "oneway"
-    code = (vehicle_type or "sedan").strip().lower()
-    fallback = DEFAULT_RATES_BY_VEHICLE.get(code, DEFAULT_RATES_BY_VEHICLE["sedan"])
+    vp = _get_pricing_row(vehicle_type)
+    code = vp.vehicle_code.lower()
 
-    vp = VehiclePricing.objects.filter(vehicle_code__iexact=code).first()
-    oneway_rate = float(vp.oneway_rate_per_km) if vp else fallback["oneway"]
-    round_rate = float(vp.roundtrip_rate_per_km) if vp else fallback["round"]
-    min_oneway = int(vp.min_oneway_km) if vp else fallback["min_oneway"]
-    min_round = int(vp.min_roundtrip_km) if vp else fallback["min_round"]
-    std_allowance = round_inr(vp.driver_allowance_per_day) if vp else fallback["allowance"]
-    over_400_allowance = round_inr(vp.over_400km_driver_allowance) if vp else fallback["over400"]
+    oneway_rate = float(vp.oneway_rate_per_km)
+    round_rate = float(vp.roundtrip_rate_per_km)
+    min_oneway = int(vp.min_oneway_km)
+    min_round = int(vp.min_roundtrip_km)
+    std_allowance = round_inr(vp.driver_allowance_per_day)
+    over_400_allowance = round_inr(vp.over_400km_driver_allowance)
 
     try:
         raw_dist = max(0.0, float(distance_km or 0.0))
@@ -87,34 +84,31 @@ def compute_quoted_fare(trip_type, vehicle_type, distance_km=0):
             "driverAllowance": driver_allowance,
             "baseFare": base_fare,
             "quotedTotal": estimated_fare,
-            "defaultToll": round_inr(vp.default_toll) if vp else 0,
-            "defaultParking": round_inr(vp.default_parking) if vp else 0,
-            "defaultPermit": round_inr(vp.default_permit) if vp else 0,
-            "hillStationSurcharge": round_inr(vp.hill_station_surcharge) if vp else 0,
-            "waitingChargePerHour": round_inr(vp.waiting_charge_per_hour) if vp else 0,
+            "defaultToll": round_inr(vp.default_toll),
+            "defaultParking": round_inr(vp.default_parking),
+            "defaultPermit": round_inr(vp.default_permit),
+            "hillStationSurcharge": round_inr(vp.hill_station_surcharge),
+            "waitingChargePerHour": round_inr(vp.waiting_charge_per_hour),
         },
     }
 
 
 def get_default_driver_allowance(vehicle_type):
-    """Look up daily driver allowance from VehiclePricing table, with safe defaults."""
-    code = (vehicle_type or "sedan").strip().lower()
-    try:
-        vp = VehiclePricing.objects.filter(vehicle_code__iexact=code).first()
-        if vp and vp.driver_allowance_per_day is not None:
-            return round_inr(vp.driver_allowance_per_day)
-    except Exception:
-        pass
-    return DEFAULT_ALLOWANCE_BY_VEHICLE.get(code, 400)
+    """Look up daily driver allowance strictly from VehiclePricing table in DB."""
+    vp = _get_pricing_row(vehicle_type)
+    return round_inr(vp.driver_allowance_per_day)
 
 
-def split_initial_fare_and_allowance(total_estimated_fare, vehicle_type):
+def split_initial_fare_and_allowance(total_estimated_fare, vehicle_type, override_allowance=None):
     """
-    Split a quoted total fare into `(base_fare, driver_allowance)` without
-    changing the quoted customer total.
+    Split a quoted total fare into `(base_fare, driver_allowance)` using DB allowance
+    without changing the quoted customer total.
     """
     total = round_inr(total_estimated_fare)
-    allowance = get_default_driver_allowance(vehicle_type)
+    if override_allowance is not None and str(override_allowance).strip() != "":
+        allowance = round_inr(override_allowance)
+    else:
+        allowance = get_default_driver_allowance(vehicle_type)
     if total <= 0:
         return 0, allowance
     if total >= allowance:
@@ -142,10 +136,13 @@ def get_booking_billing_snapshot(booking):
         allowance = round_inr(allowance_raw)
         total_fare = base_fare + allowance + toll + other
     else:
-        # Legacy record fallback: infer base_fare and allowance cleanly from total
-        allowance = round_inr(allowance_raw) if round_inr(allowance_raw) > 0 else get_default_driver_allowance(
-            getattr(booking.lead, "vehicle_type", "sedan")
-        )
+        if round_inr(allowance_raw) > 0:
+            allowance = round_inr(allowance_raw)
+        else:
+            try:
+                allowance = get_default_driver_allowance(getattr(booking.lead, "vehicle_type", ""))
+            except PricingNotConfiguredError:
+                allowance = 0
         non_extras = max(0, legacy_total - toll - other)
         if non_extras >= allowance:
             base_fare = non_extras - allowance
