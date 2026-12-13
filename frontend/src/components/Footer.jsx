@@ -57,7 +57,7 @@ export default function Footer() {
               <img
                 src="/images/logo/light.png"
                 alt="Pondy Tours Logo"
-                className="w-10 h-10 object-contain active:scale-95 transition-transform"
+                className="w-11 h-11 rounded-full object-cover shadow-sm active:scale-95 transition-transform"
                 onError={(e) => {
                   e.target.src = "/placeholder.svg";
                 }}

@@ -283,9 +283,11 @@ export default function DriverDashboard() {
       <header className="bg-card border-b border-border sticky top-0 z-40 backdrop-blur-md">
         <div className="container mx-auto px-4 py-3 flex items-center justify-between max-w-4xl">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-bold">
-              <Car className="w-5 h-5" />
-            </div>
+            <img
+              src="/images/logo/light.png"
+              alt="Pondy Tours Logo"
+              className="w-9 h-9 rounded-full object-cover shadow-sm shrink-0"
+            />
             <div>
               <h1 className="text-sm font-black uppercase tracking-tight text-foreground flex items-center gap-2">
                 <span>Pondy RideCircle</span>

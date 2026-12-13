@@ -1218,9 +1218,11 @@ Have a pleasant and safe journey with us!
       <header className="bg-card border-b border-border sticky top-0 z-40 shadow-sm backdrop-blur-md">
         <div className="container mx-auto px-3 sm:px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2.5 sm:gap-3">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shrink-0">
-              <ShieldCheck className="w-5 h-5 text-primary" />
-            </div>
+            <img
+              src="/images/logo/light.png"
+              alt="Pondy Tours Logo"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover shadow-sm shrink-0"
+            />
             <div>
               <h1 className="text-sm sm:text-base font-black uppercase tracking-tight text-foreground flex items-center gap-1.5 sm:gap-2">
                 <span>Pondy Tours</span>

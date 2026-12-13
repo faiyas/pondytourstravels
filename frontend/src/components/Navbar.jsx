@@ -74,7 +74,7 @@ export default function Navbar() {
             <img
               src={theme === "dark" ? "/images/logo/dark.png" : "/images/logo/light.png"}
               alt="Pondy Tours Logo"
-              className="w-10 h-10 md:w-12 md:h-12 object-contain group-hover:scale-105 transition-transform"
+              className="w-11 h-11 md:w-12 md:h-12 rounded-full object-cover shadow-sm group-hover:scale-105 transition-transform"
               onError={(e) => {
                 e.target.src = "/placeholder.svg"; // Safety fallback
               }}
