@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const SITE_URL = "https://pondytourstravels.com";
+const SITE_URL = "https://pondytourstravels.vercel.app";
 const DIST_DIR = path.resolve("dist");
 
 const pages = [
@@ -96,7 +96,7 @@ function escapeAttribute(value) {
 }
 
 function absoluteUrl(routePath) {
-  return routePath === "/" ? `${SITE_URL}/` : `${SITE_URL}${routePath}/`;
+  return routePath === "/" ? `${SITE_URL}/` : `${SITE_URL}${routePath}`;
 }
 
 function replaceOrInsertHeadTag(html, pattern, tag) {

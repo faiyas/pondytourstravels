@@ -87,14 +87,14 @@ export default function RouteLandingPage() {
     name: route.h1,
     description: route.description,
     provider: {
-      "@id": "https://pondytourstravels.com/#taxi-service",
+      "@id": "https://pondytourstravels.vercel.app/#taxi-service",
     },
     areaServed: [route.from, route.to, "Puducherry", "Tamil Nadu"],
     serviceType: "Outstation taxi service",
     offers: {
       "@type": "Offer",
       availability: "https://schema.org/InStock",
-      url: `https://pondytourstravels.com${path}`,
+      url: `https://pondytourstravels.vercel.app${path}`,
     },
   };
 
