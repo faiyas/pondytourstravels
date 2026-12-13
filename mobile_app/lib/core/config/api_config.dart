@@ -15,6 +15,8 @@ class ApiConfig {
   static const String createLead = '/api/leads/enquiry/';
   static String whatsappClick(int leadId) => '/api/leads/$leadId/whatsapp-click/';
   static const String reverseGeocode = '/api/location/reverse/';
+  static const String locationSearch = '/api/location/search/';
+  static const String locationRouteDistance = '/api/location/route-distance/';
 
   // Unified Single Login
   static const String unifiedLogin = '/api/auth/unified-login/';

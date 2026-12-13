@@ -1,3 +1,4 @@
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework import status
@@ -280,3 +281,28 @@ class PondyHardeningAndWorkflowTests(TestCase):
         cfg = self.client.get('/api/config/public/')
         self.assertEqual(cfg.status_code, status.HTTP_200_OK)
         self.assertEqual(cfg.data['contactPhone'], '+91 90252 32453')
+
+    @patch('bookings.driver_auth_api._fetch_external_json')
+    def test_location_search_and_route_distance(self, mock_fetch):
+        mock_fetch.return_value = [
+            {
+                'name': 'Chennai',
+                'lat': '13.0827',
+                'lon': '80.2707',
+                'address': {'city': 'Chennai', 'state': 'Tamil Nadu'},
+            }
+        ]
+        s_res = self.client.get('/api/location/search/?q=chennai')
+        self.assertEqual(s_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(s_res.data['suggestions']), 1)
+        self.assertIn('Chennai', s_res.data['suggestions'][0]['label'])
+
+        mock_fetch.return_value = {
+            'routes': [{'distance': 164500, 'duration': 11400}],
+        }
+        d_res = self.client.get(
+            '/api/location/route-distance/?pickupLat=11.9416&pickupLon=79.8083&dropLat=13.0827&dropLon=80.2707'
+        )
+        self.assertEqual(d_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(d_res.data['onewayDistanceKm'], 164.5)
+        self.assertEqual(d_res.data['durationMinutes'], 190)

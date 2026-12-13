@@ -33,6 +33,8 @@ from config.admin_api import (
 from bookings.driver_auth_api import (
     unified_login,
     reverse_geocode_location,
+    location_search_places,
+    location_route_distance,
     driver_register,
     driver_login,
     driver_reset_password,
@@ -67,6 +69,8 @@ urlpatterns = [
     path('api/pricing/', get_pricing_matrix, name='pricing_matrix'),
     path('api/analytics/track/', track_event, name='track_event'),
     path('api/location/reverse/', reverse_geocode_location, name='reverse_geocode_location'),
+    path('api/location/search/', location_search_places, name='location_search_places'),
+    path('api/location/route-distance/', location_route_distance, name='location_route_distance'),
 
     # Unified Single Login + Admin Endpoints
     path('api/auth/unified-login/', unified_login, name='unified_login'),

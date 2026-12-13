@@ -3,6 +3,7 @@ import re
 import secrets
 import datetime
 import urllib.request
+from urllib.parse import quote
 from django.contrib.auth import authenticate
 from django.db import transaction
 from django.utils import timezone
@@ -1242,3 +1243,157 @@ def reverse_geocode_location(request):
         'latitude': lat,
         'longitude': lon,
     })
+
+
+def _fetch_external_json(url, timeout=7):
+    req = urllib.request.Request(
+        url,
+        headers={'User-Agent': 'PondyToursTravels/1.0 (+https://pondytourstravels.vercel.app)'},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode('utf-8'))
+
+
+def _format_nominatim_place(item):
+    addr = item.get('address') or {}
+    primary = (
+        item.get('name')
+        or addr.get('city')
+        or addr.get('town')
+        or addr.get('village')
+        or addr.get('suburb')
+        or addr.get('state_district')
+    )
+    city = addr.get('city') or addr.get('town') or addr.get('state_district') or ''
+    state = addr.get('state') or ''
+    parts = [p for p in [primary, city, state, 'India'] if p]
+    deduped = list(dict.fromkeys(str(p).strip() for p in parts if str(p).strip()))
+    label = ', '.join(deduped) if deduped else str(item.get('display_name') or '')[:120]
+    return {
+        'label': label,
+        'city': city or (primary or ''),
+        'lat': float(item['lat']),
+        'lon': float(item['lon']),
+    }
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def location_search_places(request):
+    """
+    Search Indian cities, airports & landmarks for Pickup/Drop autocomplete recommendations.
+    """
+    q = (request.GET.get('q') or request.GET.get('text') or '').strip()
+    if len(q) < 2:
+        return Response({'success': True, 'suggestions': []})
+
+    try:
+        url = (
+            f"https://nominatim.openstreetmap.org/search"
+            f"?q={quote(q)}&countrycodes=in&format=jsonv2&addressdetails=1&limit=6&accept-language=en"
+        )
+        raw = _fetch_external_json(url, timeout=7)
+        suggestions = []
+        seen_labels = set()
+        if isinstance(raw, list):
+            for item in raw:
+                if 'lat' not in item or 'lon' not in item:
+                    continue
+                formatted = _format_nominatim_place(item)
+                key = formatted['label'].lower()
+                if key not in seen_labels:
+                    seen_labels.add(key)
+                    suggestions.append(formatted)
+        return Response({'success': True, 'suggestions': suggestions})
+    except Exception:
+        return Response(
+            {
+                'success': False,
+                'serverError': True,
+                'error': 'Unable to fetch location recommendations right now.',
+            },
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+
+def _geocode_indian_place(text):
+    q = (text or '').strip()
+    if not q:
+        return None
+    url = (
+        f"https://nominatim.openstreetmap.org/search"
+        f"?q={quote(q)}&countrycodes=in&format=jsonv2&addressdetails=1&limit=1&accept-language=en"
+    )
+    raw = _fetch_external_json(url, timeout=7)
+    if isinstance(raw, list) and raw:
+        return float(raw[0]['lat']), float(raw[0]['lon'])
+    return None
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def location_route_distance(request):
+    """
+    Calculate real driving road distance (in km) between Pickup and Drop via OSRM.
+    Accepts either coordinates or text names.
+    """
+    p_lat = request.GET.get('pickupLat')
+    p_lon = request.GET.get('pickupLon')
+    d_lat = request.GET.get('dropLat')
+    d_lon = request.GET.get('dropLon')
+    pickup_txt = (request.GET.get('pickup') or '').strip()
+    drop_txt = (request.GET.get('drop') or '').strip()
+
+    try:
+        if p_lat not in (None, '') and p_lon not in (None, ''):
+            lat1, lon1 = float(p_lat), float(p_lon)
+        else:
+            resolved = _geocode_indian_place(pickup_txt)
+            if not resolved:
+                return Response(
+                    {'success': False, 'error': 'Could not locate pickup address. Please select from recommendations.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            lat1, lon1 = resolved
+
+        if d_lat not in (None, '') and d_lon not in (None, ''):
+            lat2, lon2 = float(d_lat), float(d_lon)
+        else:
+            resolved_drop = _geocode_indian_place(drop_txt)
+            if not resolved_drop:
+                return Response(
+                    {'success': False, 'error': 'Could not locate drop address. Please select from recommendations.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            lat2, lon2 = resolved_drop
+    except (TypeError, ValueError):
+        return Response({'success': False, 'error': 'Invalid location coordinates.'}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception:
+        return Response(
+            {'success': False, 'serverError': True, 'error': 'Geocoding service temporarily unavailable.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    try:
+        osrm_url = f"https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}?overview=false"
+        route_data = _fetch_external_json(osrm_url, timeout=8)
+        routes = route_data.get('routes') or []
+        if not routes:
+            return Response(
+                {'success': False, 'error': 'No driving route found between these two locations.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        meters = float(routes[0].get('distance') or 0)
+        seconds = float(routes[0].get('duration') or 0)
+        return Response({
+            'success': True,
+            'onewayDistanceKm': round(meters / 1000.0, 1),
+            'durationMinutes': round(seconds / 60.0),
+            'pickupCoords': {'lat': lat1, 'lon': lon1},
+            'dropCoords': {'lat': lat2, 'lon': lon2},
+        })
+    except Exception:
+        return Response(
+            {'success': False, 'serverError': True, 'error': 'Unable to calculate driving distance right now.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
