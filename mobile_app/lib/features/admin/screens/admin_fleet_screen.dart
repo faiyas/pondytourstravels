@@ -60,14 +60,39 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
 
   void _openDriverKycSheet(Map<String, dynamic> d) {
     final notesCtrl = TextEditingController(text: (d['adminReviewNotes'] ?? '').toString());
-    final kycFiles = Map<String, dynamic>.from(d['kycFiles'] ?? {});
+    Map<String, dynamic> kycFiles = Map<String, dynamic>.from(d['kycFiles'] ?? {});
     bool runningAi = false;
+    bool docsInit = false;
+    bool loadingDocs = kycFiles.isEmpty;
+    final rawAlerts = d['alerts'];
+    final alerts = rawAlerts is List
+        ? rawAlerts.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+        : <Map<String, dynamic>>[];
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
+        builder: (ctx, setModalState) {
+          if (!docsInit) {
+            docsInit = true;
+            if (loadingDocs && d['id'] is int) {
+              ref.read(adminRepositoryProvider).fetchDriverKycDocs(d['id'] as int).then((res) {
+                if (!ctx.mounted) return;
+                setModalState(() {
+                  loadingDocs = false;
+                  if (res['kycFiles'] is Map) {
+                    kycFiles = Map<String, dynamic>.from(res['kycFiles'] as Map);
+                  }
+                });
+              }).catchError((_) {
+                if (ctx.mounted) setModalState(() => loadingDocs = false);
+              });
+            } else {
+              loadingDocs = false;
+            }
+          }
+          return Padding(
           padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
           child: SingleChildScrollView(
             child: Column(
@@ -82,7 +107,34 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
                   'DL: ${d['licenseNumber'] ?? '-'} • AI: ${(d['aiVerificationStatus'] ?? 'not_run').toString().toUpperCase()}',
                   style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
                 ),
+                if (alerts.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: d['complianceStatus'] == 'expired'
+                          ? const Color(0xFFFEE2E2)
+                          : const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: alerts
+                          .map((a) => Text(
+                                '⚠ ${a['message'] ?? '${a['label']} (${a['expiry']})'}',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                              ))
+                          .toList(),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
+                if (loadingDocs)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -218,7 +270,8 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
               ],
             ),
           ),
-        ),
+        );
+        },
       ),
     );
   }
@@ -520,7 +573,7 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
                                     style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
                                   ),
                                   subtitle: Text(
-                                    '${d['phone']} • Trips: ${d['totalTrips'] ?? 0} • AI: ${d['aiVerificationStatus'] ?? 'not_run'}',
+                                    '${d['phone']} • Trips: ${d['totalTrips'] ?? 0} • AI: ${d['aiVerificationStatus'] ?? 'not_run'}${d['complianceStatus'] != null && d['complianceStatus'] != 'ok' ? ' • ⚠ ${d['complianceStatus']}' : ''}',
                                     style: const TextStyle(fontSize: 11),
                                   ),
                                   trailing: StatusBadge(label: (d['status'] ?? 'pending').toString()),

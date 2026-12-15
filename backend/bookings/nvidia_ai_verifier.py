@@ -16,6 +16,7 @@ import urllib.error
 import datetime
 from django.utils import timezone
 from django.db import close_old_connections
+from .kyc_crypto import decrypt_kyc_secret
 
 
 DEFAULT_NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
@@ -72,11 +73,12 @@ def _extract_json_object(text):
 
 
 def _validate_base64_data_url(raw_value):
-    """Validate stored optimized base64 image data URL and return (data_url, skip_reason)."""
-    if not raw_value or not isinstance(raw_value, str):
+    """Validate stored optimized base64 image data URL (decrypting if encrypted) and return (data_url, skip_reason)."""
+    decrypted = decrypt_kyc_secret(raw_value)
+    if not decrypted or not isinstance(decrypted, str):
         return None, "not_uploaded"
 
-    val = raw_value.strip()
+    val = decrypted.strip()
     if not val:
         return None, "not_uploaded"
 

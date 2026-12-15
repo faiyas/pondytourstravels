@@ -17,6 +17,7 @@ class AdminDispatchScreen extends ConsumerStatefulWidget {
 class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
   int _subTab = 0; // 0 = Bookings, 1 = Leads
   String _sourceFilter = 'all';
+  String _travelDateFilter = '';
   final _searchCtrl = TextEditingController();
   bool _loading = true;
   List<Map<String, dynamic>> _bookings = [];
@@ -40,7 +41,7 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
     try {
       final repo = ref.read(adminRepositoryProvider);
       final results = await Future.wait([
-        repo.fetchBookings(source: _sourceFilter),
+        repo.fetchBookings(source: _sourceFilter, travelDate: _travelDateFilter),
         repo.fetchLeads(source: _sourceFilter, search: _searchCtrl.text),
         repo.fetchDrivers(),
       ]);
@@ -441,9 +442,26 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
                         ),
                       ],
                       const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text('Close'),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _openCorrectionDialog(b);
+                              },
+                              icon: const Icon(Icons.admin_panel_settings_outlined, size: 16),
+                              label: const Text('Superuser Correction'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Close'),
+                            ),
+                          ),
+                        ],
                       ),
                     ]
                   : [
@@ -600,6 +618,128 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
     );
   }
 
+  Future<void> _openCorrectionDialog(Map<String, dynamic> b) async {
+    final reasonCtrl = TextEditingController();
+    final baseCtrl = TextEditingController(text: roundInr(b['baseFare']).toString());
+    final bataCtrl = TextEditingController(text: roundInr(b['driverAllowance']).toString());
+    final tollCtrl = TextEditingController(text: roundInr(b['tollCharges']).toString());
+    final otherCtrl = TextEditingController(text: roundInr(b['otherCharges']).toString());
+    final advCtrl = TextEditingController(text: roundInr(b['advancePaid']).toString());
+    final notesCtrl = TextEditingController(text: (b['adminNotes'] ?? '').toString());
+    bool saving = false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(
+            'Superuser Correction • ${b['bookingId']}',
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: reasonCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Correction Reason * (logged to audit)',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: baseCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Base (₹)'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: bataCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Bata (₹)'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: tollCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Toll (₹)'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: otherCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Other (₹)'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: advCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Advance Paid (₹)'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: notesCtrl,
+                  decoration: const InputDecoration(labelText: 'Admin Notes'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (reasonCtrl.text.trim().isEmpty) return;
+                      setDlg(() => saving = true);
+                      try {
+                        final res = await ref.read(adminRepositoryProvider).submitBookingCorrection(
+                          b['id'] as int,
+                          {
+                            'baseFare': int.tryParse(baseCtrl.text) ?? 0,
+                            'driverAllowance': int.tryParse(bataCtrl.text) ?? 0,
+                            'tollCharges': int.tryParse(tollCtrl.text) ?? 0,
+                            'otherCharges': int.tryParse(otherCtrl.text) ?? 0,
+                            'advancePaid': int.tryParse(advCtrl.text) ?? 0,
+                            'adminNotes': notesCtrl.text.trim(),
+                            'correctionReason': reasonCtrl.text.trim(),
+                          },
+                        );
+                        if (ctx.mounted && res['success'] == true) {
+                          Navigator.pop(ctx);
+                          _loadAll();
+                        }
+                      } finally {
+                        if (ctx.mounted) setDlg(() => saving = false);
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save Correction'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final q = _searchCtrl.text.trim().toLowerCase();
@@ -652,6 +792,31 @@ class _AdminDispatchScreenState extends ConsumerState<AdminDispatchScreen> {
                 ),
               ),
               const SizedBox(width: 8),
+              ActionChip(
+                avatar: const Icon(Icons.event, size: 15),
+                label: Text(
+                  _travelDateFilter.isEmpty ? 'Date' : _travelDateFilter,
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () async {
+                  if (_travelDateFilter.isNotEmpty) {
+                    setState(() => _travelDateFilter = '');
+                    _loadAll();
+                    return;
+                  }
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: DateTime.now(),
+                    firstDate: DateTime(2024),
+                    lastDate: DateTime.now().add(const Duration(days: 365)),
+                  );
+                  if (picked != null) {
+                    setState(() => _travelDateFilter = picked.toIso8601String().substring(0, 10));
+                    _loadAll();
+                  }
+                },
+              ),
+              const SizedBox(width: 6),
               DropdownButton<String>(
                 value: _sourceFilter,
                 items: const [

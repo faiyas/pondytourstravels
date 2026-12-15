@@ -56,12 +56,14 @@ class AdminRepository {
   Future<List<Map<String, dynamic>>> fetchBookings({
     String status = 'all',
     String source = 'all',
+    String travelDate = '',
   }) async {
     final res = await _dio.get(
       ApiConfig.adminBookings,
       queryParameters: {
         'status': status,
         if (source != 'all') 'source': source,
+        if (travelDate.isNotEmpty) 'travelDate': travelDate,
       },
     );
     final raw = res.data is Map ? res.data['bookings'] : null;
@@ -71,6 +73,11 @@ class AdminRepository {
 
   Future<Map<String, dynamic>> updateBooking(int id, Map<String, dynamic> payload) async {
     final res = await _dio.patch(ApiConfig.adminBookingDetail(id), data: payload);
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> submitBookingCorrection(int id, Map<String, dynamic> payload) async {
+    final res = await _dio.post(ApiConfig.adminBookingCorrection(id), data: payload);
     return Map<String, dynamic>.from(res.data is Map ? res.data : {});
   }
 
@@ -108,6 +115,11 @@ class AdminRepository {
 
   Future<Map<String, dynamic>> runDriverAiVerify(int id) async {
     final res = await _dio.post(ApiConfig.adminDriverAiVerify(id));
+    return Map<String, dynamic>.from(res.data is Map ? res.data : {});
+  }
+
+  Future<Map<String, dynamic>> fetchDriverKycDocs(int id) async {
+    final res = await _dio.get(ApiConfig.adminDriverKycDocs(id));
     return Map<String, dynamic>.from(res.data is Map ? res.data : {});
   }
 
@@ -159,6 +171,7 @@ class AdminRepository {
     String startDate = '',
     String endDate = '',
     String source = 'all',
+    bool maskPii = false,
   }) async {
     final res = await _dio.get<String>(
       ApiConfig.adminReportsExport,
@@ -167,6 +180,7 @@ class AdminRepository {
         if (startDate.isNotEmpty) 'startDate': startDate,
         if (endDate.isNotEmpty) 'endDate': endDate,
         if (source != 'all') 'source': source,
+        if (maskPii) 'maskPii': '1',
       },
       options: Options(responseType: ResponseType.plain),
     );
@@ -212,6 +226,13 @@ class AdminRepository {
       },
     );
     final raw = res.data is Map ? res.data['customers'] : null;
+    if (raw is! List) return [];
+    return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> fetchActivityLogs() async {
+    final res = await _dio.get(ApiConfig.adminActivityLogs);
+    final raw = res.data is Map ? res.data['logs'] : null;
     if (raw is! List) return [];
     return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }

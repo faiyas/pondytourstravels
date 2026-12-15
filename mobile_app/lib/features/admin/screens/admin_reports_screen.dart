@@ -17,6 +17,7 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
   String _startDate = '';
   String _endDate = '';
   String _source = 'all';
+  bool _maskPii = false;
   Map<String, dynamic> _data = {};
 
   @override
@@ -102,6 +103,10 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
         ? routesRaw.map((e) => Map<String, dynamic>.from(e as Map)).toList()
         : <Map<String, dynamic>>[];
     final fleetDist = Map<String, dynamic>.from(_data['vehicleDistribution'] ?? {});
+    final trendsRaw = _data['dailyTrends'];
+    final dailyTrends = trendsRaw is List
+        ? trendsRaw.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+        : <Map<String, dynamic>>[];
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -141,7 +146,17 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _maskPii,
+                  title: const Text(
+                    'Mask Customer PII (Phone/Name) in CSV Exports',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  onChanged: (v) => setState(() => _maskPii = v ?? false),
+                ),
                 Row(
                   children: [
                     Expanded(
@@ -151,6 +166,7 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
                               startDate: _startDate,
                               endDate: _endDate,
                               source: _source,
+                              maskPii: _maskPii,
                             ),
                         icon: const Icon(Icons.download, size: 16),
                         label: const Text('Bookings CSV'),
@@ -164,6 +180,7 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
                               startDate: _startDate,
                               endDate: _endDate,
                               source: _source,
+                              maskPii: _maskPii,
                             ),
                         icon: const Icon(Icons.account_balance_wallet_outlined, size: 16),
                         label: const Text('Driver CSV'),
@@ -215,7 +232,7 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
                               style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
                             ),
                             Text(
-                              'Driver Expense Total: ${formatInr(d['driverExpenseTotal'])} • Balance Due: ${formatInr(d['balanceAmount'])}',
+                              'Driver Expense Total: ${formatInr(d['driverExpenseTotal'])} • Balance Due: ${formatInr(d['balanceAmount'])} • Util: ${d['utilizationRate'] ?? 0}%',
                               style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
                             ),
                           ],
@@ -274,6 +291,27 @@ class _AdminReportsScreenState extends ConsumerState<AdminReportsScreen> {
                       ),
                     ),
                   ),
+                ],
+                if (dailyTrends.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const SectionHeader(title: 'Daily Booking & Revenue Trend'),
+                  const SizedBox(height: 6),
+                  ...dailyTrends.map((t) => Card(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        child: ListTile(
+                          dense: true,
+                          title: Text((t['date'] ?? '').toString(),
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                          subtitle: Text(
+                            '${t['bookings'] ?? 0} bookings • ${t['completed'] ?? 0} completed',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          trailing: Text(
+                            formatInr(t['revenue']),
+                            style: const TextStyle(fontWeight: FontWeight.w900, color: AppTheme.primary),
+                          ),
+                        ),
+                      )),
                 ],
               ],
             ),

@@ -11,11 +11,13 @@ from config.admin_api import (
     admin_lead_convert,
     admin_bookings_list,
     admin_booking_update,
+    admin_booking_correction,
     admin_bookings_parse_text,
     admin_bookings_import,
     admin_pricing_manage,
     admin_drivers_manage,
     admin_driver_detail,
+    admin_driver_kyc_documents,
     admin_driver_ai_verify,
     admin_drivers_locations,
     admin_act_as_driver,
@@ -26,6 +28,7 @@ from config.admin_api import (
     admin_reports_data,
     admin_reports_export,
     admin_settings_manage,
+    admin_activity_logs,
     public_site_config,
     system_health_check,
 )
@@ -52,6 +55,8 @@ from bookings.driver_auth_api import (
     customer_cancel_booking,
     customer_submit_feedback,
     customer_track_driver,
+    app_notifications_list,
+    app_notifications_mark_read,
 )
 
 admin.site.site_header = "Pondy Tours & Travels Admin"
@@ -64,6 +69,8 @@ urlpatterns = [
     # Public Client API Endpoints
     path('api/health/', system_health_check, name='system_health_check'),
     path('api/config/public/', public_site_config, name='public_site_config'),
+    path('api/notifications/', app_notifications_list, name='app_notifications_list'),
+    path('api/notifications/mark-read/', app_notifications_mark_read, name='app_notifications_mark_read'),
     path('api/leads/enquiry/', create_lead, name='create_lead'),
     path('api/leads/<int:lead_id>/whatsapp-click/', track_whatsapp_click, name='track_whatsapp_click'),
     path('api/pricing/', get_pricing_matrix, name='pricing_matrix'),
@@ -86,16 +93,19 @@ urlpatterns = [
     path('api/admin/bookings/parse-text/', admin_bookings_parse_text, name='admin_bookings_parse_text'),
     path('api/admin/bookings/import/', admin_bookings_import, name='admin_bookings_import'),
     path('api/admin/bookings/<int:pk>/', admin_booking_update, name='admin_booking_update'),
+    path('api/admin/bookings/<int:pk>/correction/', admin_booking_correction, name='admin_booking_correction'),
     path('api/admin/pricing/', admin_pricing_manage, name='admin_pricing_manage'),
     path('api/admin/drivers/', admin_drivers_manage, name='admin_drivers_manage'),
     path('api/admin/drivers/locations/', admin_drivers_locations, name='admin_drivers_locations'),
     path('api/admin/drivers/<int:pk>/', admin_driver_detail, name='admin_driver_detail'),
+    path('api/admin/drivers/<int:pk>/kyc-documents/', admin_driver_kyc_documents, name='admin_driver_kyc_documents'),
     path('api/admin/drivers/<int:pk>/ai-verify/', admin_driver_ai_verify, name='admin_driver_ai_verify'),
     path('api/admin/vehicles/', admin_vehicles_manage, name='admin_vehicles_manage'),
     path('api/admin/vehicles/<int:pk>/', admin_vehicle_detail, name='admin_vehicle_detail'),
     path('api/admin/reports/', admin_reports_data, name='admin_reports_data'),
     path('api/admin/reports/export/', admin_reports_export, name='admin_reports_export'),
     path('api/admin/settings/', admin_settings_manage, name='admin_settings_manage'),
+    path('api/admin/activity-logs/', admin_activity_logs, name='admin_activity_logs'),
 
     # Driver Portal Endpoints (Mobile + Password - No Email)
     path('api/driver/register/', driver_register, name='driver_register'),

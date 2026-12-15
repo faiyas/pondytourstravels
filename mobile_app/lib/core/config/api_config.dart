@@ -18,8 +18,10 @@ class ApiConfig {
   static const String locationSearch = '/api/location/search/';
   static const String locationRouteDistance = '/api/location/route-distance/';
 
-  // Unified Single Login
+  // Unified Single Login & Central Notifications
   static const String unifiedLogin = '/api/auth/unified-login/';
+  static const String notifications = '/api/notifications/';
+  static const String notificationsMarkRead = '/api/notifications/mark-read/';
 
   // Customer Auth, Profile & Portal
   static const String customerRegister = '/api/customer/register/';
@@ -53,16 +55,19 @@ class ApiConfig {
   static String adminLeadConvert(int id) => '/api/admin/leads/$id/convert/';
   static const String adminBookings = '/api/admin/bookings/';
   static String adminBookingDetail(int id) => '/api/admin/bookings/$id/';
+  static String adminBookingCorrection(int id) => '/api/admin/bookings/$id/correction/';
   static const String adminBookingsParseText = '/api/admin/bookings/parse-text/';
   static const String adminBookingsImport = '/api/admin/bookings/import/';
   static const String adminPricing = '/api/admin/pricing/';
   static const String adminDrivers = '/api/admin/drivers/';
   static const String adminDriversLocations = '/api/admin/drivers/locations/';
   static String adminDriverDetail(int id) => '/api/admin/drivers/$id/';
+  static String adminDriverKycDocs(int id) => '/api/admin/drivers/$id/kyc-documents/';
   static String adminDriverAiVerify(int id) => '/api/admin/drivers/$id/ai-verify/';
   static const String adminVehicles = '/api/admin/vehicles/';
   static String adminVehicleDetail(int id) => '/api/admin/vehicles/$id/';
   static const String adminReports = '/api/admin/reports/';
   static const String adminReportsExport = '/api/admin/reports/export/';
   static const String adminSettings = '/api/admin/settings/';
+  static const String adminActivityLogs = '/api/admin/activity-logs/';
 }

@@ -33,9 +33,13 @@ import {
   resetAdminCustomerPassword,
   adminActAsDriver,
   setDriverSession,
+  submitBookingCorrection,
+  fetchAdminDriverKycDocuments,
+  fetchAdminActivityLogs,
 } from "../../api";
 import { toast } from "sonner";
 import { AdminLiveFleetMapTab } from "../../components/LiveFleetMap";
+import NotificationBell from "../../components/NotificationBell";
 import {
   ShieldCheck,
   Users,
@@ -309,6 +313,14 @@ export default function AdminDashboard() {
   const [reviewNotes, setReviewNotes] = useState("");
   const [savingReview, setSavingReview] = useState(false);
   const [runningAiVerify, setRunningAiVerify] = useState(false);
+  const [loadingKycDocs, setLoadingKycDocs] = useState(false);
+  const [bookingDateFilter, setBookingDateFilter] = useState("");
+  const [maskPiiCsv, setMaskPiiCsv] = useState(false);
+  const [activityLogs, setActivityLogs] = useState([]);
+  const [loadingActivityLogs, setLoadingActivityLogs] = useState(false);
+  const [correctionMode, setCorrectionMode] = useState(false);
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [savingCorrection, setSavingCorrection] = useState(false);
   const [newDriver, setNewDriver] = useState({
     name: "",
     phone: "",
@@ -430,7 +442,7 @@ export default function AdminDashboard() {
 
   const loadBookings = useCallback(async () => {
     setLoadingBookings(true);
-    const data = await fetchAdminBookings(bookingStatusFilter, bookingSourceFilter);
+    const data = await fetchAdminBookings(bookingStatusFilter, bookingSourceFilter, bookingDateFilter);
     const sanitized = (data || []).map((b) => {
       const base = roundVal(b.baseFare ?? b.actualFare ?? b.estimatedFare ?? 0);
       const allowance = roundVal(b.driverAllowance ?? 0);
@@ -454,7 +466,7 @@ export default function AdminDashboard() {
     });
     setBookings(sanitized);
     setLoadingBookings(false);
-  }, [bookingStatusFilter]);
+  }, [bookingStatusFilter, bookingSourceFilter, bookingDateFilter]);
 
   const loadDrivers = useCallback(async () => {
     setLoadingDrivers(true);
@@ -504,6 +516,13 @@ export default function AdminDashboard() {
     }
   }, []);
 
+  const loadActivityLogs = useCallback(async () => {
+    setLoadingActivityLogs(true);
+    const data = await fetchAdminActivityLogs();
+    setActivityLogs(data || []);
+    setLoadingActivityLogs(false);
+  }, []);
+
   useEffect(() => {
     if (isAdminLoggedIn()) {
       loadStats();
@@ -522,9 +541,12 @@ export default function AdminDashboard() {
       }
       if (activeTab === "pricing") loadPricing();
       if (activeTab === "reports") loadReports();
-      if (activeTab === "settings") loadSettings();
+      if (activeTab === "settings") {
+        loadSettings();
+        loadActivityLogs();
+      }
     }
-  }, [activeTab, loadStats, loadLeads, loadBookings, loadDrivers, loadVehicles, loadPricing, loadReports, loadSettings]);
+  }, [activeTab, loadStats, loadLeads, loadBookings, loadDrivers, loadVehicles, loadPricing, loadReports, loadSettings, loadActivityLogs]);
 
   // General Handlers
   const handleLogout = () => {
@@ -927,6 +949,68 @@ Have a pleasant and safe journey with us!
     }
   };
 
+  const openReviewDriverModal = async (driverObj) => {
+    setReviewingDriver(driverObj);
+    setReviewNotes(driverObj.adminNotes || "");
+    setLoadingKycDocs(true);
+    const docRes = await fetchAdminDriverKycDocuments(driverObj.id);
+    setLoadingKycDocs(false);
+    if (docRes?.success) {
+      setReviewingDriver((prev) =>
+        prev && prev.id === driverObj.id
+          ? {
+              ...prev,
+              kycFiles: docRes.kycFiles || {},
+              aadhaarNumberMasked: docRes.aadhaarNumberMasked || prev.aadhaarNumberMasked,
+              licenseNumber: docRes.licenseNumber || prev.licenseNumber,
+            }
+          : prev
+      );
+    }
+  };
+
+  const handleSaveBookingCorrection = async () => {
+    if (!editingBooking) return;
+    const reason = correctionReason.trim();
+    if (!reason) {
+      toast.error("Please enter a correction reason for the audit trail.");
+      return;
+    }
+    setSavingCorrection(true);
+    const baseFare = roundVal(editingBooking.baseFare);
+    const driverAllowance = roundVal(editingBooking.driverAllowance);
+    const tollCharges = roundVal(editingBooking.tollCharges);
+    const otherCharges = roundVal(editingBooking.otherCharges);
+    const advancePaid = roundVal(editingBooking.advancePaid);
+    const res = await submitBookingCorrection(editingBooking.id, {
+      status: editingBooking.status,
+      driverName: editingBooking.driverName,
+      driverPhone: editingBooking.driverPhone,
+      vehicleNumber: editingBooking.vehicleNumber,
+      baseFare,
+      driverAllowance,
+      tollCharges,
+      otherCharges,
+      otherChargesNote: editingBooking.otherChargesNote || "",
+      advancePaid,
+      balanceAmount: roundVal(editingBooking.balanceAmount ?? Math.max(0, baseFare + driverAllowance + tollCharges + otherCharges - advancePaid)),
+      adminNotes: editingBooking.adminNotes,
+      cancellationReason: editingBooking.cancellationReason,
+      correctionReason: reason,
+    });
+    setSavingCorrection(false);
+    if (res?.success) {
+      toast.success(res.message || "Superuser correction saved & logged.");
+      setCorrectionMode(false);
+      setCorrectionReason("");
+      setEditingBooking(null);
+      loadBookings();
+      loadStats();
+    } else {
+      toast.error(res?.error || "Correction failed (requires Superuser access).");
+    }
+  };
+
   const handleReviewDriver = async (driverId, approved, statusVal) => {
     setSavingReview(true);
     const res = await updateAdminDriver(driverId, {
@@ -1198,6 +1282,7 @@ Have a pleasant and safe journey with us!
       startDate: reportStartDate,
       endDate: reportEndDate,
       source: reportSourceFilter,
+      maskPii: maskPiiCsv,
     });
     if (res.success) {
       toast.success(reportType === "drivers" ? "Driver Settlement CSV downloaded" : "Bookings CSV downloaded");
@@ -1297,6 +1382,7 @@ Have a pleasant and safe journey with us!
               <Car className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Drive Mode</span>
             </button>
+            <NotificationBell role="admin" />
             <Link
               to="/"
               target="_blank"
@@ -1657,6 +1743,25 @@ Have a pleasant and safe journey with us!
                   onChange={(e) => setBookingSearch(e.target.value)}
                   className="w-full pl-9 pr-4 py-2 bg-background border border-border rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <input
+                  type="date"
+                  title="Filter bookings by travel date"
+                  value={bookingDateFilter}
+                  onChange={(e) => setBookingDateFilter(e.target.value)}
+                  className="px-2.5 py-2 bg-background border border-border rounded-xl text-xs font-bold"
+                />
+                {bookingDateFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setBookingDateFilter("")}
+                    className="px-2 py-2 text-[11px] font-bold text-muted-foreground hover:text-foreground border border-border rounded-xl"
+                  >
+                    Clear
+                  </button>
+                )}
               </div>
 
               {/* Status and Trip Mode Filter Chips */}
@@ -2074,10 +2179,7 @@ Have a pleasant and safe journey with us!
                         <div className="flex items-center justify-between pt-2 border-t border-border/60 text-xs">
                           <button
                             type="button"
-                            onClick={() => {
-                              setReviewingDriver(d);
-                              setReviewNotes(d.adminNotes || "");
-                            }}
+                            onClick={() => openReviewDriverModal(d)}
                             className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
                           >
                             <FileText className="w-3.5 h-3.5" />
@@ -2095,6 +2197,17 @@ Have a pleasant and safe journey with us!
                             <FileCheck className="w-3 h-3" />
                             <span>{d.documentsApproved ? "Approved ✅" : "Review Needed ⏳"}</span>
                           </button>
+                          {d.complianceStatus && d.complianceStatus !== "ok" && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                d.complianceStatus === "expired"
+                                  ? "bg-red-500/15 text-red-700"
+                                  : "bg-amber-500/15 text-amber-700"
+                              }`}
+                            >
+                              {d.complianceStatus === "expired" ? "Doc Expired" : "Expiring Soon"}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -2568,6 +2681,15 @@ Have a pleasant and safe journey with us!
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground mr-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={maskPiiCsv}
+                    onChange={(e) => setMaskPiiCsv(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  <span>Mask PII in CSV</span>
+                </label>
                 <button
                   type="button"
                   disabled={exportingCsv === "bookings"}
@@ -2727,6 +2849,7 @@ Have a pleasant and safe journey with us!
                     <tr>
                       <th className="p-3">Driver</th>
                       <th className="p-3">Trips (Done)</th>
+                      <th className="p-3">Util %</th>
                       <th className="p-3">Base Fare</th>
                       <th className="p-3">Allowance (Bata)</th>
                       <th className="p-3">Toll</th>
@@ -2749,6 +2872,9 @@ Have a pleasant and safe journey with us!
                         <td className="p-3 font-black text-primary">
                           {d.trips || 0} <span className="text-muted-foreground font-semibold">({d.completedTrips || 0})</span>
                         </td>
+                        <td className="p-3 font-bold text-emerald-700">
+                          {d.utilizationRate ?? 0}%
+                        </td>
                         <td className="p-3 font-bold text-foreground">{formatInr(d.baseFare || 0)}</td>
                         <td className="p-3 font-bold text-blue-600">{formatInr(d.driverAllowance || 0)}</td>
                         <td className="p-3 font-bold text-foreground">{formatInr(d.tollCharges || 0)}</td>
@@ -2764,6 +2890,36 @@ Have a pleasant and safe journey with us!
                 </table>
               </div>
             </div>
+
+            {Array.isArray(reportsData?.dailyTrends) && reportsData.dailyTrends.length > 0 && (
+              <div className="bg-card border border-border rounded-2xl p-5 shadow-card">
+                <h3 className="font-black text-sm uppercase text-foreground mb-3">
+                  Daily Booking & Revenue Trend
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-muted text-muted-foreground uppercase text-[10px] font-black border-b border-border">
+                      <tr>
+                        <th className="p-2.5">Date</th>
+                        <th className="p-2.5">Bookings</th>
+                        <th className="p-2.5">Completed</th>
+                        <th className="p-2.5">Revenue</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {reportsData.dailyTrends.map((t, idx) => (
+                        <tr key={idx} className="hover:bg-muted/40">
+                          <td className="p-2.5 font-bold text-foreground">{t.date}</td>
+                          <td className="p-2.5 font-semibold">{t.bookings || 0}</td>
+                          <td className="p-2.5 font-semibold text-green-700">{t.completed || 0}</td>
+                          <td className="p-2.5 font-black text-primary">{formatInr(t.revenue || 0)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2969,6 +3125,48 @@ Have a pleasant and safe journey with us!
                 </div>
               )}
             </div>
+
+            {/* Admin Activity Audit Log */}
+            <div className="bg-card border border-border rounded-3xl p-5 sm:p-7 shadow-card space-y-4">
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-border">
+                <div>
+                  <h2 className="text-base sm:text-lg font-black text-foreground flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-primary" />
+                    <span>Admin Activity Audit Log</span>
+                  </h2>
+                  <p className="text-xs text-muted-foreground font-medium mt-0.5">
+                    Tracks KYC inspections, driver edits, pricing updates, and superuser booking corrections.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadActivityLogs}
+                  className="px-3 py-1.5 rounded-xl border border-border text-xs font-bold hover:bg-muted"
+                >
+                  {loadingActivityLogs ? "Loading..." : "Refresh"}
+                </button>
+              </div>
+              {activityLogs.length === 0 ? (
+                <p className="text-xs text-muted-foreground font-semibold">No recent admin audit events recorded yet.</p>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  {activityLogs.map((log) => (
+                    <div key={log.id} className="p-3 rounded-xl bg-muted/40 border border-border text-xs space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-black text-foreground">{log.action}</span>
+                        <span className="text-[10px] font-semibold text-muted-foreground">
+                          {log.createdAt ? new Date(log.createdAt).toLocaleString("en-IN") : ""}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-semibold text-primary">
+                        {log.actor || "Admin"} {log.targetType ? `• ${log.targetType} #${log.targetId}` : ""}
+                      </p>
+                      {log.details && <p className="text-[11px] text-muted-foreground">{log.details}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </main>
@@ -3007,13 +3205,35 @@ Have a pleasant and safe journey with us!
             </div>
 
             {isClosedBooking && (
-              <div className="mb-3 px-3 py-2 rounded-xl bg-muted border border-border text-xs font-bold text-muted-foreground">
-                This trip is {editingBooking.initialStatus} and locked (read-only). Driver assignment and billing cannot be modified.
+              <div className="mb-3 px-3 py-2.5 rounded-xl bg-muted border border-border text-xs space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-muted-foreground">
+                    This trip is {editingBooking.initialStatus} and locked (read-only).
+                  </span>
+                  {currentUser?.isSuperuser !== false && (
+                    <button
+                      type="button"
+                      onClick={() => setCorrectionMode((v) => !v)}
+                      className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 font-black text-[11px]"
+                    >
+                      {correctionMode ? "Cancel Correction" : "Superuser Correction"}
+                    </button>
+                  )}
+                </div>
+                {correctionMode && (
+                  <input
+                    type="text"
+                    placeholder="Mandatory correction reason (recorded in audit log)..."
+                    value={correctionReason}
+                    onChange={(e) => setCorrectionReason(e.target.value)}
+                    className="w-full px-3 py-2 bg-background border border-amber-500/40 rounded-lg text-xs font-bold"
+                  />
+                )}
               </div>
             )}
 
             <form onSubmit={(e) => !isClosedBooking && handleSaveBookingModal(e, false, false)} className="overflow-y-auto pr-1 space-y-3.5 flex-1">
-              <fieldset disabled={isClosedBooking} className="space-y-3.5 border-0 p-0 m-0">
+              <fieldset disabled={isClosedBooking && !correctionMode} className="space-y-3.5 border-0 p-0 m-0">
               <div>
                 <label className="block text-xs font-black uppercase tracking-wider text-muted-foreground mb-1">
                   Trip Status
@@ -3330,15 +3550,29 @@ Have a pleasant and safe journey with us!
               <div className="pt-2 border-t border-border flex flex-col sm:flex-row gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setEditingBooking(null)}
+                  onClick={() => {
+                    setCorrectionMode(false);
+                    setCorrectionReason("");
+                    setEditingBooking(null);
+                  }}
                   className={
-                    isClosedBooking
+                    isClosedBooking && !correctionMode
                       ? "w-full py-2.5 rounded-xl bg-primary text-primary-foreground font-black text-xs min-h-[42px]"
                       : "order-3 sm:order-1 sm:w-1/4 py-2.5 rounded-xl border border-border text-foreground font-bold text-xs hover:bg-muted min-h-[42px]"
                   }
                 >
                   {isClosedBooking ? "Close" : "Cancel"}
                 </button>
+                {isClosedBooking && correctionMode && (
+                  <button
+                    type="button"
+                    disabled={savingCorrection}
+                    onClick={handleSaveBookingCorrection}
+                    className="order-1 sm:order-2 flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm min-h-[42px]"
+                  >
+                    <span>{savingCorrection ? "Logging Correction..." : "Save Audited Correction"}</span>
+                  </button>
+                )}
                 {!isClosedBooking && (
                   <>
                     <button
@@ -3831,7 +4065,11 @@ Have a pleasant and safe journey with us!
                   <span>Uploaded Vehicle Photos & KYC Docs</span>
                 </span>
               </div>
-              {reviewingDriver.kycFiles && Object.values(reviewingDriver.kycFiles).some(Boolean) ? (
+              {loadingKycDocs ? (
+                <div className="p-4 rounded-xl bg-muted/50 text-xs font-semibold text-muted-foreground text-center">
+                  Decrypting KYC documents securely...
+                </div>
+              ) : reviewingDriver.kycFiles && Object.values(reviewingDriver.kycFiles).some(Boolean) ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {[
                     { key: "vehicleFrontPhoto", label: "Front + Plate" },

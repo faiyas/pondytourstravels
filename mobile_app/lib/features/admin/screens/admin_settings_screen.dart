@@ -24,6 +24,7 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
 
   Map<String, dynamic> _stats = {};
   List<Map<String, dynamic>> _customers = [];
+  List<Map<String, dynamic>> _activityLogs = [];
   bool _loading = true;
   bool _savingSettings = false;
   bool _loadingCustomers = false;
@@ -53,11 +54,13 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
         repo.fetchStats(),
         repo.fetchSettings(),
         repo.fetchCustomers(),
+        repo.fetchActivityLogs(),
       ]);
       if (!mounted) return;
       final stats = results[0] as Map<String, dynamic>;
       final settingsRes = results[1] as Map<String, dynamic>;
       final customers = results[2] as List<Map<String, dynamic>>;
+      final logs = results[3] as List<Map<String, dynamic>>;
 
       final s = settingsRes['settings'] is Map
           ? Map<String, dynamic>.from(settingsRes['settings'] as Map)
@@ -65,6 +68,7 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
 
       _stats = stats;
       _customers = customers;
+      _activityLogs = logs;
       _apiKeyCtrl.text = (s['nvidiaApiKey'] ?? '').toString();
       _modelCtrl.text = (s['nvidiaVisionModel'] ?? '').toString();
       _phoneCtrl.text = (s['contactPhone'] ?? '').toString();
@@ -397,6 +401,35 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 16),
+          const SectionHeader(title: 'Admin Activity Audit Log'),
+          const SizedBox(height: 8),
+          if (_activityLogs.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(14),
+                child: Text(
+                  'No recent admin audit events recorded yet.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+              ),
+            )
+          else
+            ..._activityLogs.take(25).map((log) => Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.verified_user_outlined, color: AppTheme.primary),
+                    title: Text(
+                      (log['action'] ?? '').toString(),
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                    ),
+                    subtitle: Text(
+                      '${log['actor'] ?? 'Admin'} • ${log['details'] ?? ''}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  ),
+                )),
         ],
       ),
     );

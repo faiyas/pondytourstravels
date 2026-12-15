@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/session_manager.dart';
+import '../../../core/widgets/notifications_button.dart';
 import '../../../core/widgets/splash_screen.dart';
 import 'book_ride_screen.dart';
 import 'customer_profile_screen.dart';
@@ -47,6 +48,7 @@ class _CustomerShellState extends ConsumerState<CustomerShell> {
           ],
         ),
         actions: [
+          const NotificationsBellButton(),
           IconButton(
             onPressed: () => ref.read(sessionProvider.notifier).clearSession(),
             icon: const Icon(Icons.logout_rounded),

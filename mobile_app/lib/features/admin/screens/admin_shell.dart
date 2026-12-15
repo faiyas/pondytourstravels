@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/config/app_theme.dart';
 import '../../../core/network/session_manager.dart';
+import '../../../core/widgets/notifications_button.dart';
 import '../../../core/widgets/splash_screen.dart';
 import '../data/admin_repository.dart';
 import 'admin_dispatch_screen.dart';
@@ -214,6 +215,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
               ),
             ),
           ),
+          const NotificationsBellButton(),
           IconButton(
             onPressed: () => ref.read(sessionProvider.notifier).clearSession(),
             icon: const Icon(Icons.logout_rounded),

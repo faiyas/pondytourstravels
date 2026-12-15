@@ -13,6 +13,7 @@ import {
   setCustomerSession
 } from "../../api";
 import { toast } from "sonner";
+import NotificationBell from "../../components/NotificationBell";
 import { CustomerLiveTrackModal } from "../../components/LiveFleetMap";
 import { 
   Car, 
@@ -240,6 +241,7 @@ export default function CustomerDashboard() {
           </Link>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <NotificationBell role="customer" />
             <Link
               to="/"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary hover:bg-primary/95 text-primary-foreground font-bold text-xs shadow-sm transition-colors"

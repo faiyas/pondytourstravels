@@ -15,10 +15,16 @@ import datetime
 import secrets
 
 from leads.models import Lead
-from bookings.models import Booking, Driver, Vehicle, Customer
+from bookings.models import Booking, Driver, Vehicle, Customer, AdminActivityLog
 from bookings.driver_auth_api import serialize_driver_kyc_meta, clean_phone, _build_driver_auth_payload
 from bookings.nvidia_ai_verifier import verify_driver_vehicle_with_nvidia, get_nvidia_config
-from bookings.notifications_service import emit_booking_notification, mask_aadhaar
+from bookings.notifications_service import (
+    emit_booking_notification,
+    log_admin_activity,
+    mask_aadhaar,
+    mask_phone_for_log,
+)
+from bookings.kyc_crypto import encrypt_kyc_secret
 from bookings.billing_utils import (
     PricingNotConfiguredError,
     split_initial_fare_and_allowance,
@@ -26,7 +32,11 @@ from bookings.billing_utils import (
     apply_booking_billing_update,
     round_inr,
 )
-from bookings.partner_utils import parse_partner_booking_text, compute_vehicle_compliance
+from bookings.partner_utils import (
+    parse_partner_booking_text,
+    compute_vehicle_compliance,
+    compute_driver_compliance,
+)
 from pricing.models import VehiclePricing
 from analytics.models import AnalyticsEvent
 from website_cms.models import SiteSetting
@@ -280,6 +290,32 @@ def admin_bookings_list(request):
     if source_filter and source_filter != 'all':
         queryset = queryset.filter(lead__source=source_filter)
 
+    travel_date = (request.GET.get('travelDate') or '').strip()
+    if travel_date:
+        queryset = queryset.filter(lead__travel_date=travel_date)
+
+    start_date = (request.GET.get('startDate') or '').strip()
+    if start_date:
+        queryset = queryset.filter(lead__travel_date__gte=start_date)
+
+    end_date = (request.GET.get('endDate') or '').strip()
+    if end_date:
+        queryset = queryset.filter(lead__travel_date__lte=end_date)
+
+    search = (request.GET.get('search') or '').strip()
+    if search:
+        queryset = queryset.filter(
+            Q(booking_id__icontains=search)
+            | Q(lead__customer_name__icontains=search)
+            | Q(lead__customer_phone__icontains=search)
+            | Q(lead__pickup__icontains=search)
+            | Q(lead__drop__icontains=search)
+            | Q(driver_name__icontains=search)
+            | Q(driver_phone__icontains=search)
+            | Q(vehicle_number__icontains=search)
+            | Q(lead__external_booking_ref__icontains=search)
+        )
+
     bookings_data = []
     for b in queryset[:150]:
         billing = get_booking_billing_snapshot(b)
@@ -463,6 +499,7 @@ def admin_booking_update(request, pk):
                 advance_paid=data.get('advancePaid'),
                 override_balance=data.get('balanceAmount'),
             )
+            
         else:
             if 'actualFare' in data and data['actualFare'] is not None:
                 booking.actual_fare = round_inr(data['actualFare'])
@@ -482,7 +519,81 @@ def admin_booking_update(request, pk):
         driver=booking.driver,
         actor=actor,
     )
+    log_admin_activity(
+        request,
+        action='booking_updated',
+        target_type='Booking',
+        target_id=booking.booking_id,
+        details=f"Updated dispatch status={booking.status}",
+    )
     return Response({'success': True, 'bookingId': booking.booking_id})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAdminUser])
+def admin_booking_correction(request, pk):
+    """
+    Authorised superuser post-close accounting correction with mandatory audit reason.
+    Keeps standard PATCH locked on completed/cancelled bookings.
+    """
+    if not request.user.is_superuser:
+        return Response(
+            {'success': False, 'error': 'Only Superuser Admins may perform post-close accounting corrections.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    data = request.data or {}
+    reason = str(data.get('correctionReason') or '').strip()
+    if len(reason) < 5:
+        return Response(
+            {'success': False, 'error': 'Please provide a clear correctionReason (min 5 characters).'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    actor = f"superuser:{request.user.username}"
+    with transaction.atomic():
+        try:
+            booking = Booking.objects.select_for_update().select_related('lead').get(pk=pk)
+        except Booking.DoesNotExist:
+            return Response({'success': False, 'error': 'Booking not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if booking.status not in ('completed', 'cancelled'):
+            return Response(
+                {'success': False, 'error': 'Booking is still open — use the regular Dispatch editor instead.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        snap = apply_booking_billing_update(
+            booking,
+            base_fare=data.get('baseFare'),
+            driver_allowance=data.get('driverAllowance'),
+            toll_charges=data.get('tollCharges'),
+            other_charges=data.get('otherCharges'),
+            other_charges_note=data.get('otherChargesNote'),
+            advance_paid=data.get('advancePaid'),
+            override_balance=data.get('balanceAmount'),
+        )
+        history = getattr(booking, 'status_history', []) or []
+        history.append({
+            'action': 'authorised_correction',
+            'status': booking.status,
+            'actor': actor,
+            'timestamp': timezone.now().isoformat(),
+            'note': f"Accounting correction: {reason} (New Total ₹{snap['actualFare']}, Balance ₹{snap['balanceAmount']})",
+        })
+        booking.status_history = history
+        booking.save()
+
+    emit_booking_notification('booking_correction', booking=booking, actor=actor)
+    log_admin_activity(
+        request,
+        action='booking_correction',
+        target_type='Booking',
+        target_id=booking.booking_id,
+        details=f"Reason: {reason} | New Total: {snap['actualFare']}",
+    )
+    return Response({'success': True, 'bookingId': booking.booking_id, 'billing': snap})
 
 @api_view(['GET', 'PUT'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
@@ -533,6 +644,7 @@ def admin_pricing_manage(request):
                 waiting_charge_per_hour=item.get('waitingChargePerHour', 0.0),
                 is_active=item.get('isActive', True),
             )
+        log_admin_activity(request, 'pricing_updated', 'VehiclePricing', '', f"Updated {len(updates)} tariff rules")
         return Response({'success': True, 'message': 'Vehicle pricing matrix updated successfully.'})
 
 # ============================================================================
@@ -560,6 +672,7 @@ def admin_drivers_manage(request):
                     'aadhaarNumber': mask_aadhaar(d.aadhaar_number),
                     'hasAadhaar': bool(d.aadhaar_number),
                     'kycAiConsent': bool(getattr(d, 'kyc_ai_consent', False)),
+                    'backgroundGpsConsent': bool(getattr(d, 'background_gps_consent', False)),
                     'address': d.address,
                     'city': d.city,
                     'emergencyContact': d.emergency_contact,
@@ -578,7 +691,8 @@ def admin_drivers_manage(request):
                     'totalTrips': d.total_trips,
                     'isOwnerDriver': bool(getattr(d, 'linked_user_id', None)),
                     'createdAt': d.created_at.isoformat(),
-                    **serialize_driver_kyc_meta(d),
+                    **compute_driver_compliance(d),
+                    **serialize_driver_kyc_meta(d, include_files=False),
                 })
             return Response({'drivers': data})
         except Exception:
@@ -616,7 +730,7 @@ def admin_drivers_manage(request):
                 experience_years=int(data.get('experienceYears') or 1),
                 license_number=(data.get('licenseNumber') or '').strip().upper(),
                 license_expiry=data.get('licenseExpiry') or None,
-                aadhaar_number=(data.get('aadhaarNumber') or '').strip() or None,
+                aadhaar_number=encrypt_kyc_secret((data.get('aadhaarNumber') or '').strip()) or None,
                 vehicle_category=data.get('vehicleCategory') or 'sedan',
                 vehicle_model=(data.get('vehicleModel') or '').strip(),
                 vehicle_number=(data.get('vehicleNumber') or '').strip().upper(),
@@ -627,6 +741,7 @@ def admin_drivers_manage(request):
                 documents_approved=docs_approved,
                 onboarding_step=5 if docs_approved else 1,
             )
+            log_admin_activity(request, 'driver_created', 'Driver', str(driver.id), f"Registered driver {driver.name}")
             return Response({'success': True, 'driver': {
                 'id': driver.id,
                 'name': driver.name,
@@ -649,7 +764,9 @@ def admin_driver_detail(request, pk):
         return Response({'success': False, 'error': 'Driver not found'}, status=status.HTTP_404_NOT_FOUND)
 
     if request.method == 'DELETE':
+        drv_name = driver.name
         driver.delete()
+        log_admin_activity(request, 'driver_deleted', 'Driver', str(pk), f"Deleted driver {drv_name}")
         return Response({'success': True, 'message': 'Driver deleted successfully'})
 
     data = request.data
@@ -710,6 +827,13 @@ def admin_driver_detail(request, pk):
         driver.fitness_expiry = data['fitnessExpiry'] or None
 
     driver.save()
+    log_admin_activity(
+        request,
+        action='driver_updated',
+        target_type='Driver',
+        target_id=str(driver.id),
+        details=f"Updated driver {driver.name} (pwUpdated={bool(new_pwd)})",
+    )
     return Response({
         'success': True,
         'driverId': driver.id,
@@ -1144,6 +1268,7 @@ def admin_reports_data(request):
                 'rating': float(d.rating),
                 'trips': len(d_bookings),
                 'completedTrips': d_completed,
+                'utilizationRate': round((d_completed * 100.0) / len(d_bookings), 1) if d_bookings else 0.0,
                 'baseFare': d_base,
                 'driverAllowance': d_allow,
                 'tollCharges': d_toll,
@@ -1201,6 +1326,20 @@ def admin_reports_data(request):
 
     driver_ledger.sort(key=lambda item: (item['trips'], item['revenue']), reverse=True)
 
+    trends_map = {}
+    for b in bookings_qs.exclude(status='cancelled'):
+        dt_key = str(b.lead.travel_date)
+        snap = get_booking_billing_snapshot(b)
+        if dt_key not in trends_map:
+            trends_map[dt_key] = {'date': dt_key, 'bookings': 0, 'trips': 0, 'completed': 0, 'revenue': 0}
+        trends_map[dt_key]['bookings'] += 1
+        trends_map[dt_key]['trips'] += 1
+        if b.status == 'completed':
+            trends_map[dt_key]['completed'] += 1
+        if b.status in ('confirmed', 'driver_assigned', 'in_progress', 'completed'):
+            trends_map[dt_key]['revenue'] += snap['actualFare']
+    daily_trends = sorted(trends_map.values(), key=lambda item: item['date'])[-30:]
+
     return Response({
         'totalRevenue': total_revenue,
         'totalBookings': total_bookings,
@@ -1213,6 +1352,7 @@ def admin_reports_data(request):
         'topRoutes': top_routes,
         'driverStats': driver_stats,
         'driverLedger': driver_ledger,
+        'dailyTrends': daily_trends,
         'financialTotals': {
             'baseFare': total_base,
             'driverAllowance': total_allowance,
@@ -1236,9 +1376,11 @@ def admin_reports_data(request):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAdminUser])
 def admin_reports_export(request):
-    """Export filtered Bookings Settlement or Driver Settlement Ledger as UTF-8 BOM CSV."""
+    """Export filtered Bookings Settlement or Driver Settlement Ledger as UTF-8 BOM CSV (with optional ?maskPii=1)."""
     report_type = (request.GET.get('type') or 'bookings').strip().lower()
+    mask_pii = str(request.GET.get('maskPii') or '').lower() in ('1', 'true', 'yes')
     _, bookings_qs, start_date, end_date, source_filter = _build_filtered_reports_context(request)
+    log_admin_activity(request, 'csv_export', 'Report', report_type, f"maskPii={mask_pii}")
 
     response = HttpResponse(content_type='text/csv; charset=utf-8')
     suffix = f"_{start_date or 'all'}_to_{end_date or 'all'}"
@@ -1306,7 +1448,7 @@ def admin_reports_export(request):
         for g in sorted(grouped.values(), key=lambda x: x['trips'], reverse=True):
             writer.writerow([
                 g['name'],
-                g['phone'],
+                mask_phone_for_log(g['phone']) if mask_pii else g['phone'],
                 g['status'],
                 g['trips'],
                 g['completed'],
@@ -1358,14 +1500,14 @@ def admin_reports_export(request):
             str(b.lead.preferred_time),
             b.status,
             b.lead.customer_name,
-            b.lead.customer_phone,
+            mask_phone_for_log(b.lead.customer_phone) if mask_pii else b.lead.customer_phone,
             b.lead.pickup,
             b.lead.drop,
             b.lead.trip_type,
             b.lead.vehicle_type,
             b.vehicle_number or '',
             b.driver_name or (b.driver.name if b.driver else ''),
-            b.driver_phone or (b.driver.phone if b.driver else ''),
+            mask_phone_for_log(b.driver_phone or (b.driver.phone if b.driver else '')) if mask_pii else (b.driver_phone or (b.driver.phone if b.driver else '')),
             snap['baseFare'],
             snap['driverAllowance'],
             snap['tollCharges'],
@@ -1424,6 +1566,7 @@ def admin_settings_manage(request):
         setting.office_address = data['officeAddress'].strip()
 
     setting.save()
+    log_admin_activity(request, 'settings_updated', 'SiteSetting', '1', f"Updated portal/AI settings model={setting.nvidia_vision_model}")
 
     active_key, active_model, _ = get_nvidia_config()
     masked = f"{active_key[:8]}••••{active_key[-4:]}" if active_key and len(active_key) > 12 else ("••••Configured" if active_key else "")
@@ -1602,7 +1745,46 @@ def admin_customer_reset_password(request, pk):
     customer.session_token = secrets.token_hex(24)
     customer.save(update_fields=['password_hash', 'session_token'])
     emit_booking_notification('customer_password_reset', actor=f"admin:{request.user.username}", extra={'customerId': customer.id})
+    log_admin_activity(request, 'customer_password_reset', 'Customer', str(customer.id), f"Reset password for {customer.name}")
     return Response({'success': True, 'message': f'Password updated for {customer.name} ({customer.phone}).'})
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAdminUser])
+def admin_driver_kyc_documents(request, pk):
+    """Audited on-demand KYC document fetch for Admin inspection (avoids bulk PII exposure)."""
+    driver = Driver.objects.filter(pk=pk).first()
+    if not driver:
+        return Response({'success': False, 'error': 'Driver not found.'}, status=status.HTTP_404_NOT_FOUND)
+    log_admin_activity(request, 'kyc_viewed', 'Driver', str(driver.id), f"Viewed KYC images for {driver.name}")
+    return Response({
+        'success': True,
+        'driverId': driver.id,
+        'aadhaarNumber': mask_aadhaar(driver.aadhaar_number),
+        **serialize_driver_kyc_meta(driver, include_files=True),
+    })
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAdminUser])
+def admin_activity_logs(request):
+    """Return recent admin audit trail logs."""
+    rows = [
+        {
+            'id': log.id,
+            'actor': log.actor_username,
+            'action': log.action,
+            'targetType': log.target_type,
+            'targetId': log.target_id,
+            'details': log.details,
+            'ipAddress': log.ip_address,
+            'createdAt': log.created_at.isoformat(),
+        }
+        for log in AdminActivityLog.objects.all()[:100]
+    ]
+    return Response({'success': True, 'logs': rows})
 
 
 @api_view(['GET'])

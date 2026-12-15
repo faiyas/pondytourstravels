@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/config/app_theme.dart';
 import '../../../core/network/session_manager.dart';
+import '../../../core/widgets/notifications_button.dart';
 import '../../../core/widgets/splash_screen.dart';
 import '../services/driver_location_service.dart';
 import 'driver_duties_screen.dart';
@@ -103,6 +104,7 @@ class _DriverShellState extends ConsumerState<DriverShell> with WidgetsBindingOb
                 ),
               ),
             ),
+          const NotificationsBellButton(),
           IconButton(
             onPressed: _logout,
             icon: const Icon(Icons.logout_rounded),

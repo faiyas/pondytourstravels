@@ -1,0 +1,49 @@
+name: Pondy Tours CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Django system check & tests
+        run: |
+          python backend/manage.py check
+          python backend/manage.py test bookings
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install & build React app
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+
+  flutter-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.41.6"
+          channel: "stable"
+      - name: Flutter analyze & tests
+        run: |
+          cd mobile_app
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub

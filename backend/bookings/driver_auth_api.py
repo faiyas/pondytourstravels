@@ -14,10 +14,12 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.authtoken.models import Token
 
-from .models import Driver, Vehicle, Booking, Customer
+from .models import Driver, Vehicle, Booking, Customer, AppNotification
 from .nvidia_ai_verifier import run_ai_verification_async
 from .billing_utils import get_booking_billing_snapshot, apply_booking_billing_update, round_inr
 from .notifications_service import emit_booking_notification, mask_aadhaar
+from .kyc_crypto import encrypt_kyc_secret, decrypt_kyc_secret
+from .partner_utils import compute_driver_compliance
 
 KYC_FILE_FIELDS = {
     'vehicleFrontPhoto': 'vehicle_front_photo',
@@ -31,14 +33,22 @@ BASE64_KYC_PREFIX_RE = re.compile(r'^data:(image/(jpeg|jpg|png|webp)|application
 MAX_KYC_BASE64_LEN = 2_500_000  # ~1.8 MB optimized binary payload
 
 
-def serialize_driver_kyc_meta(driver):
-    """Return stored optimized base64 KYC/vehicle images and AI verification metadata."""
+def serialize_driver_kyc_meta(driver, include_files=True):
+    """Return KYC file availability and (optionally) decrypted optimized base64 KYC/vehicle images."""
     files = {}
+    files_status = {}
     for camel_key, model_field in KYC_FILE_FIELDS.items():
-        val = getattr(driver, model_field, None)
-        files[camel_key] = val if (isinstance(val, str) and val.startswith('data:')) else None
+        raw_val = getattr(driver, model_field, None)
+        has_file = bool(isinstance(raw_val, str) and raw_val.strip())
+        files_status[camel_key] = has_file
+        if include_files and has_file:
+            decrypted = decrypt_kyc_secret(raw_val)
+            files[camel_key] = decrypted if (isinstance(decrypted, str) and decrypted.startswith('data:')) else None
+        else:
+            files[camel_key] = None
     return {
         'kycFiles': files,
+        'kycFilesStatus': files_status,
         'aiVerificationStatus': getattr(driver, 'ai_verification_status', 'not_run'),
         'aiVerificationScore': getattr(driver, 'ai_verification_score', None),
         'aiVerificationReport': getattr(driver, 'ai_verification_report', None) or {},
@@ -265,7 +275,10 @@ def driver_profile_get(request):
             'experienceYears': driver.experience_years,
             'licenseNumber': driver.license_number,
             'licenseExpiry': str(driver.license_expiry) if driver.license_expiry else None,
-            'aadhaarNumber': driver.aadhaar_number,
+            'aadhaarNumber': mask_aadhaar(driver.aadhaar_number),
+            'hasAadhaar': bool(driver.aadhaar_number),
+            'kycAiConsent': bool(getattr(driver, 'kyc_ai_consent', False)),
+            'backgroundGpsConsent': bool(getattr(driver, 'background_gps_consent', False)),
             'vehicleCategory': driver.vehicle_category,
             'vehicleModel': driver.vehicle_model,
             'vehicleNumber': driver.vehicle_number,
@@ -278,16 +291,18 @@ def driver_profile_get(request):
             'adminNotes': driver.admin_review_notes,
             'rating': float(driver.rating),
             'totalTrips': driver.total_trips,
+            **compute_driver_compliance(driver),
             **kyc_meta,
         }
     })
 
 
-@api_view(['POST'])
+@api_view(['POST', 'PATCH'])
 @permission_classes([AllowAny])
 def driver_profile_update(request):
     """
-    Step 2: Update personal profile, address and emergency contact.
+    Update driver personal profile, contact, expiry dates, and background GPS consent.
+    Preserves approval status for non-document profile edits.
     """
     driver = get_authenticated_driver(request)
     if not driver:
@@ -297,8 +312,20 @@ def driver_profile_update(request):
     driver.address = data.get('address', driver.address)
     driver.city = data.get('city', driver.city or 'Pondicherry')
     driver.emergency_contact = data.get('emergencyContact', driver.emergency_contact)
-    driver.experience_years = int(data.get('experienceYears', driver.experience_years or 1))
-    
+    if 'experienceYears' in data:
+        try:
+            driver.experience_years = int(data.get('experienceYears') or 1)
+        except (TypeError, ValueError):
+            pass
+    if 'licenseExpiry' in data:
+        driver.license_expiry = data.get('licenseExpiry') or None
+    if 'insuranceExpiry' in data:
+        driver.insurance_expiry = data.get('insuranceExpiry') or None
+    if 'fitnessExpiry' in data:
+        driver.fitness_expiry = data.get('fitnessExpiry') or None
+    if 'backgroundGpsConsent' in data:
+        driver.background_gps_consent = bool(data.get('backgroundGpsConsent'))
+
     if driver.onboarding_step < 3:
         driver.onboarding_step = 3
 
@@ -320,19 +347,24 @@ def driver_documents_submit(request):
 
     data = request.data
     driver.license_number = (data.get('licenseNumber') or '').strip().upper()
-    driver.license_expiry = data.get('licenseExpiry') or None
-    driver.aadhaar_number = (data.get('aadhaarNumber') or '').strip()
+    if 'licenseExpiry' in data:
+        driver.license_expiry = data.get('licenseExpiry') or None
+    raw_aadhaar = (data.get('aadhaarNumber') or '').strip()
+    if raw_aadhaar and not raw_aadhaar.startswith('XXXX'):
+        driver.aadhaar_number = encrypt_kyc_secret(raw_aadhaar)
     
     driver.vehicle_category = data.get('vehicleCategory') or 'sedan'
     driver.vehicle_model = (data.get('vehicleModel') or '').strip()
     driver.vehicle_number = (data.get('vehicleNumber') or '').strip().upper()
     driver.rc_number = (data.get('rcNumber') or '').strip().upper()
-    driver.insurance_expiry = data.get('insuranceExpiry') or None
-    driver.fitness_expiry = data.get('fitnessExpiry') or None
+    if 'insuranceExpiry' in data:
+        driver.insurance_expiry = data.get('insuranceExpiry') or None
+    if 'fitnessExpiry' in data:
+        driver.fitness_expiry = data.get('fitnessExpiry') or None
     if 'kycAiConsent' in data:
         driver.kyc_ai_consent = bool(data.get('kycAiConsent'))
 
-    # Validate & store optimized base64 KYC/Vehicle images
+    # Validate & encrypt optimized base64 KYC/Vehicle images at rest
     kyc_payload = data.get('kycFiles') if isinstance(data.get('kycFiles'), dict) else {}
     uploaded_any = False
     for camel_key, model_field in KYC_FILE_FIELDS.items():
@@ -349,7 +381,7 @@ def driver_documents_submit(request):
                     'success': False,
                     'error': f'Optimized image for {camel_key} is still too large. Please pick a smaller image.',
                 }, status=status.HTTP_400_BAD_REQUEST)
-            setattr(driver, model_field, cleaned_val)
+            setattr(driver, model_field, encrypt_kyc_secret(cleaned_val))
             uploaded_any = True
 
     driver.onboarding_step = 5
@@ -1397,3 +1429,78 @@ def location_route_distance(request):
             {'success': False, 'serverError': True, 'error': 'Unable to calculate driving distance right now.'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
+
+
+def _resolve_notification_actor(request):
+    """Identify caller role & optional ID from Customer, Driver, or Admin Token headers."""
+    auth_header = request.headers.get('Authorization') or request.META.get('HTTP_AUTHORIZATION', '')
+    if auth_header.startswith('Token '):
+        key = auth_header.replace('Token ', '', 1).strip()
+        tok = Token.objects.select_related('user').filter(key=key).first()
+        if tok and (tok.user.is_staff or tok.user.is_superuser):
+            return 'admin', None
+
+    if request.headers.get('Driver-Token'):
+        drv = get_authenticated_driver(request)
+        if drv:
+            return 'driver', drv.id
+
+    if request.headers.get('Customer-Token'):
+        cust = get_authenticated_customer(request)
+        if cust:
+            return 'customer', cust.id
+
+    if auth_header.startswith('Bearer '):
+        drv = get_authenticated_driver(request)
+        if drv:
+            return 'driver', drv.id
+        cust = get_authenticated_customer(request)
+        if cust:
+            return 'customer', cust.id
+
+    return None, None
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def app_notifications_list(request):
+    """Fetch in-app notifications strictly scoped to the authenticated role/account."""
+    role, rid = _resolve_notification_actor(request)
+    if not role:
+        return Response({'success': False, 'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    qs = AppNotification.objects.filter(recipient_role=role)
+    if role in ('customer', 'driver'):
+        qs = qs.filter(recipient_id=rid)
+    unread_count = qs.filter(is_read=False).count()
+    items = [
+        {
+            'id': n.id,
+            'eventType': n.event_type,
+            'title': n.title,
+            'message': n.message,
+            'isRead': n.is_read,
+            'bookingId': n.booking.booking_id if n.booking else None,
+            'createdAt': n.created_at.isoformat(),
+        }
+        for n in qs[:50]
+    ]
+    return Response({'success': True, 'unreadCount': unread_count, 'notifications': items})
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def app_notifications_mark_read(request):
+    """Mark one or all in-app notifications as read for the authenticated caller."""
+    role, rid = _resolve_notification_actor(request)
+    if not role:
+        return Response({'success': False, 'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    qs = AppNotification.objects.filter(recipient_role=role, is_read=False)
+    if role in ('customer', 'driver'):
+        qs = qs.filter(recipient_id=rid)
+    notif_id = request.data.get('id') if isinstance(request.data, dict) else None
+    if notif_id:
+        qs = qs.filter(pk=notif_id)
+    updated = qs.update(is_read=True)
+    return Response({'success': True, 'markedRead': updated})

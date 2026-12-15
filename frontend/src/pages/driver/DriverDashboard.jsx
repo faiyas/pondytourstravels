@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { toast } from "sonner";
+import NotificationBell from "../../components/NotificationBell";
 import {
   fetchDriverProfile,
   fetchDriverDuties,
@@ -302,6 +303,7 @@ export default function DriverDashboard() {
           </div>
 
           <div className="flex items-center gap-2">
+            <NotificationBell role="driver" />
             <button
               onClick={loadData}
               disabled={refreshing}
@@ -323,6 +325,25 @@ export default function DriverDashboard() {
 
       {/* Main Content */}
       <main className="container mx-auto px-4 py-5 flex-1 max-w-4xl space-y-4">
+        {driver?.complianceStatus && driver.complianceStatus !== "ok" && Array.isArray(driver?.alerts) && driver.alerts.length > 0 && (
+          <div
+            className={`rounded-2xl p-4 border text-xs font-bold flex items-start gap-2.5 ${
+              driver.complianceStatus === "expired"
+                ? "bg-red-500/10 border-red-500/30 text-red-700"
+                : "bg-amber-500/10 border-amber-500/30 text-amber-700"
+            }`}
+          >
+            <span className="text-base leading-none">⚠️</span>
+            <div>
+              <p className="font-black uppercase tracking-wider text-[11px]">
+                {driver.complianceStatus === "expired" ? "Document Expired — Renewal Required" : "Document Expiry Reminder"}
+              </p>
+              <p className="mt-1 font-semibold">
+                {driver.alerts.map((a) => a.message || `${a.label} (${a.expiry})`).join(" • ")}
+              </p>
+            </div>
+          </div>
+        )}
         {/* Driver Quick Status Card */}
         <div className="bg-card border border-border rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">

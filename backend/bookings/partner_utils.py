@@ -210,17 +210,23 @@ VEHICLE_DOC_FIELDS = [
     ('puc_expiry', 'PUC'),
 ]
 
+DRIVER_DOC_FIELDS = [
+    ('license_expiry', 'Driving Licence'),
+    ('insurance_expiry', 'Insurance'),
+    ('fitness_expiry', 'Fitness (FC)'),
+]
 
-def compute_vehicle_compliance(vehicle, warning_days=30):
-    """Evaluate vehicle expiry dates against today and return alerts and severity status."""
+
+def _compute_doc_compliance(record, doc_fields, warning_days=30):
+    """Evaluate date expiry fields against today and return alerts and severity status."""
     today = timezone.localdate()
     alerts = []
     tracked_count = 0
     has_expired = False
     has_expiring_soon = False
 
-    for field_name, label in VEHICLE_DOC_FIELDS:
-        dt = getattr(vehicle, field_name, None)
+    for field_name, label in doc_fields:
+        dt = getattr(record, field_name, None)
         if not dt:
             continue
         tracked_count += 1
@@ -271,3 +277,13 @@ def compute_vehicle_compliance(vehicle, warning_days=30):
         'trackedDocsCount': tracked_count,
         'complianceSummary': summary,
     }
+
+
+def compute_vehicle_compliance(vehicle, warning_days=30):
+    """Evaluate vehicle expiry dates against today and return alerts and severity status."""
+    return _compute_doc_compliance(vehicle, VEHICLE_DOC_FIELDS, warning_days=warning_days)
+
+
+def compute_driver_compliance(driver, warning_days=30):
+    """Evaluate driver DL/insurance/fitness expiry dates against today."""
+    return _compute_doc_compliance(driver, DRIVER_DOC_FIELDS, warning_days=warning_days)

@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -5,7 +6,7 @@ from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
-from bookings.models import Booking, Customer, Driver, Vehicle
+from bookings.models import AdminActivityLog, AppNotification, Booking, Customer, Driver, Vehicle
 from leads.models import Lead
 from pricing.models import VehiclePricing
 from website_cms.models import SiteSetting
@@ -306,3 +307,159 @@ class PondyHardeningAndWorkflowTests(TestCase):
         self.assertEqual(d_res.status_code, status.HTTP_200_OK)
         self.assertEqual(d_res.data['onewayDistanceKm'], 164.5)
         self.assertEqual(d_res.data['durationMinutes'], 190)
+
+    def test_superuser_correction_audit_log_and_date_filter(self):
+        staff_user = User.objects.create_user('staffonly', 's@pondy.in', 'Pass@1234', is_staff=True, is_superuser=False)
+        staff_token = Token.objects.create(user=staff_user).key
+
+        lead = Lead.objects.create(
+            trip_type='oneway',
+            pickup='Pondy',
+            drop='Chennai',
+            travel_date='2026-12-20',
+            preferred_time='08:00:00',
+            vehicle_type='sedan',
+            customer_name='Ravi',
+            customer_phone='9876500001',
+            estimated_fare=2400,
+        )
+        booking = Booking.objects.create(
+            booking_id='PTB-7701',
+            lead=lead,
+            status='completed',
+            base_fare=2000,
+            driver_allowance=400,
+            actual_fare=2400,
+            balance_amount=2400,
+        )
+
+        # Non-superuser staff rejected on audited correction
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {staff_token}')
+        deny = self.client.post(
+            f'/api/admin/bookings/{booking.id}/correction/',
+            {'tollCharges': 150, 'correctionReason': 'Missed toll'},
+            format='json',
+        )
+        self.assertEqual(deny.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Superuser allowed & creates audit log entry
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.admin_token}')
+        ok = self.client.post(
+            f'/api/admin/bookings/{booking.id}/correction/',
+            {'tollCharges': 150, 'correctionReason': 'Added missed Paranur toll'},
+            format='json',
+        )
+        self.assertEqual(ok.status_code, status.HTTP_200_OK)
+        booking.refresh_from_db()
+        self.assertEqual(int(booking.actual_fare), 2550)
+        self.assertTrue(AdminActivityLog.objects.filter(action='booking_correction', target_id=booking.booking_id).exists())
+
+        # Travel date filter
+        f_match = self.client.get('/api/admin/bookings/?travelDate=2026-12-20')
+        self.assertEqual(len(f_match.data['bookings']), 1)
+        f_empty = self.client.get('/api/admin/bookings/?travelDate=2026-12-29')
+        self.assertEqual(len(f_empty.data['bookings']), 0)
+
+        logs_res = self.client.get('/api/admin/activity-logs/')
+        self.assertEqual(logs_res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(logs_res.data['logs']), 1)
+
+    def test_kyc_encryption_compliance_alerts_and_audited_doc_view(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.admin_token}')
+        soon = (date.today() + timedelta(days=5)).isoformat()
+        create_drv = self.client.post(
+            '/api/admin/drivers/',
+            {
+                'name': 'Karthik',
+                'phone': '9000022222',
+                'aadhaarNumber': '123456789012',
+                'licenseExpiry': '2020-01-01',
+                'insuranceExpiry': soon,
+                'documentsApproved': True,
+            },
+            format='json',
+        )
+        self.assertEqual(create_drv.status_code, status.HTTP_200_OK)
+        drv = Driver.objects.get(phone__endswith='9000022222')
+        self.assertTrue(drv.aadhaar_number.startswith('enc::'))
+
+        # Driver submits encrypted KYC file
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {drv.session_token}')
+        sub = self.client.post(
+            '/api/driver/documents/submit/',
+            {
+                'licenseNumber': 'PY012026001',
+                'aadhaarNumber': '123456789012',
+                'kycFiles': {'licenseDocument': 'data:image/jpeg;base64,/9j/4AAQ'},
+            },
+            format='json',
+        )
+        self.assertEqual(sub.status_code, status.HTTP_200_OK)
+        drv.refresh_from_db()
+        self.assertTrue(drv.license_document.startswith('enc::'))
+
+        # Bulk admin driver listing excludes blobs and flags expired DL
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.admin_token}')
+        list_res = self.client.get('/api/admin/drivers/')
+        row = list_res.data['drivers'][0]
+        self.assertIsNone(row['kycFiles']['licenseDocument'])
+        self.assertEqual(row['complianceStatus'], 'expired')
+        self.assertTrue(row['kycFilesStatus']['licenseDocument'])
+
+        # Audited on-demand KYC document fetch decrypts and logs audit event
+        kyc_res = self.client.get(f'/api/admin/drivers/{drv.id}/kyc-documents/')
+        self.assertEqual(kyc_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(kyc_res.data['kycFiles']['licenseDocument'], 'data:image/jpeg;base64,/9j/4AAQ')
+        self.assertTrue(AdminActivityLog.objects.filter(action='kyc_viewed', target_id=str(drv.id)).exists())
+
+    def test_notifications_and_reports_trends_and_masked_csv(self):
+        # Create customer + booking via enquiry
+        self.client.post(
+            '/api/customer/register/',
+            {
+                'name': 'Meena Guest',
+                'phone': '9444455555',
+                'password': 'Password123',
+                'confirmPassword': 'Password123',
+            },
+            format='json',
+        )
+        enq = self.client.post(
+            '/api/leads/enquiry/',
+            {
+                'tripType': 'oneway',
+                'pickup': 'Pondy',
+                'drop': 'Chennai',
+                'travelDate': '2026-12-25',
+                'preferredTime': '06:00 AM',
+                'vehicleType': 'sedan',
+                'distance': 150,
+                'fullName': 'Meena Guest',
+                'phone': '9444455555',
+            },
+            format='json',
+        )
+        self.assertEqual(enq.status_code, status.HTTP_201_CREATED)
+
+        # Admin sees notification & can mark read
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.admin_token}')
+        notif_res = self.client.get('/api/notifications/')
+        self.assertEqual(notif_res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(notif_res.data['unreadCount'], 1)
+
+        mark_res = self.client.post('/api/notifications/mark-read/', {}, format='json')
+        self.assertEqual(mark_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(AppNotification.objects.filter(recipient_role='admin', is_read=False).count(), 0)
+
+        # Reports return dailyTrends + utilizationRate
+        rep = self.client.get('/api/admin/reports/')
+        self.assertEqual(rep.status_code, status.HTTP_200_OK)
+        self.assertIn('dailyTrends', rep.data)
+        self.assertGreaterEqual(len(rep.data['dailyTrends']), 1)
+
+        # Masked CSV export redacts phone digits & full name
+        csv_res = self.client.get('/api/admin/reports/export/?type=bookings&maskPii=1')
+        self.assertEqual(csv_res.status_code, status.HTTP_200_OK)
+        body = csv_res.content.decode('utf-8')
+        self.assertIn('******5555', body)
+        self.assertNotIn('9444455555', body)

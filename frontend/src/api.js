@@ -246,13 +246,14 @@ export async function convertLeadToBooking(leadId) {
   }
 }
 
-export async function fetchAdminBookings(status = "all", source = "all") {
+export async function fetchAdminBookings(status = "all", source = "all", travelDate = "") {
   try {
     const url = new URL(`${API_BASE}/api/admin/bookings/`, window.location.origin);
     if (status) url.searchParams.set("status", status);
     if (source && source !== "all") url.searchParams.set("source", source);
+    if (travelDate) url.searchParams.set("travelDate", travelDate);
 
-    const res = await fetch(url.toString(), {
+    const res = await safeFetch(url.toString(), {
       headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error("Failed to load booking vouchers");
@@ -534,9 +535,10 @@ export async function downloadAdminReportsCsv(reportType = "bookings", params = 
     if (params.startDate) url.searchParams.set("startDate", params.startDate);
     if (params.endDate) url.searchParams.set("endDate", params.endDate);
     if (params.source && params.source !== "all") url.searchParams.set("source", params.source);
+    if (params.maskPii) url.searchParams.set("maskPii", "1");
 
     const token = getAdminToken();
-    const res = await fetch(url.toString(), {
+    const res = await safeFetch(url.toString(), {
       headers: token ? { Authorization: `Token ${token}` } : {},
     });
     if (!res.ok) throw new Error("Failed to export CSV");
@@ -921,6 +923,75 @@ export async function adminActAsDriver(payload = {}) {
     return await res.json();
   } catch (err) {
     return { success: false, error: err.message };
+  }
+}
+
+export async function submitBookingCorrection(bookingId, payload) {
+  try {
+    const res = await safeFetch(`${API_BASE}/api/admin/bookings/${bookingId}/correction/`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function fetchAdminDriverKycDocuments(driverId) {
+  try {
+    const res = await safeFetch(`${API_BASE}/api/admin/drivers/${driverId}/kyc-documents/`, {
+      headers: getAuthHeaders(),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function fetchAdminActivityLogs() {
+  try {
+    const res = await safeFetch(`${API_BASE}/api/admin/activity-logs/`, {
+      headers: getAuthHeaders(),
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, logs: [], error: err.message };
+  }
+}
+
+export async function fetchNotifications(role) {
+  try {
+    const headers =
+      role === "admin"
+        ? getAuthHeaders()
+        : role === "driver"
+        ? getDriverAuthHeaders()
+        : getCustomerAuthHeaders();
+    const res = await safeFetch(`${API_BASE}/api/notifications/`, { headers });
+    return await res.json();
+  } catch {
+    return { success: false, unreadCount: 0, notifications: [] };
+  }
+}
+
+export async function markNotificationsRead(role, id = null) {
+  try {
+    const headers =
+      role === "admin"
+        ? getAuthHeaders()
+        : role === "driver"
+        ? getDriverAuthHeaders()
+        : getCustomerAuthHeaders();
+    const res = await safeFetch(`${API_BASE}/api/notifications/mark-read/`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(id ? { id } : {}),
+    });
+    return await res.json();
+  } catch {
+    return { success: false };
   }
 }
 

@@ -33,6 +33,9 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
   bool _submitting = false;
   bool _savingProfile = false;
   bool _kycAiConsent = true;
+  bool _backgroundGpsConsent = false;
+  String _complianceStatus = 'ok';
+  List<Map<String, dynamic>> _alerts = [];
   String _status = 'pending';
   String _aiStatus = 'not_run';
   String? _reviewNotes;
@@ -91,6 +94,16 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
         _aiStatus = (d['aiVerificationStatus'] ?? 'not_run').toString();
         _reviewNotes = d['adminReviewNotes']?.toString();
         if (d['kycAiConsent'] is bool) _kycAiConsent = d['kycAiConsent'] as bool;
+        if (d['backgroundGpsConsent'] is bool) {
+          _backgroundGpsConsent = d['backgroundGpsConsent'] as bool;
+        }
+        _complianceStatus = (d['complianceStatus'] ?? 'ok').toString();
+        final rawAlerts = d['alerts'];
+        if (rawAlerts is List) {
+          _alerts = rawAlerts.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        } else {
+          _alerts = [];
+        }
         final files = d['kycFiles'];
         if (files is Map) {
           for (final k in _kycFiles.keys) {
@@ -164,6 +177,7 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
           'insuranceExpiry': _insExpiryCtrl.text.trim(),
         if (_fitExpiryCtrl.text.trim().isNotEmpty)
           'fitnessExpiry': _fitExpiryCtrl.text.trim(),
+        'backgroundGpsConsent': _backgroundGpsConsent,
       });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -208,6 +222,7 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
         if (_fitExpiryCtrl.text.trim().isNotEmpty)
           'fitnessExpiry': _fitExpiryCtrl.text.trim(),
         'kycAiConsent': _kycAiConsent,
+        'backgroundGpsConsent': _backgroundGpsConsent,
         'kycFiles': _kycFiles,
       });
       if (!mounted) return;
@@ -250,6 +265,41 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_alerts.isNotEmpty) ...[
+            Card(
+              color: _complianceStatus == 'expired'
+                  ? const Color(0xFFFEE2E2)
+                  : const Color(0xFFFEF3C7),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _complianceStatus == 'expired'
+                          ? 'Document Expired — Renewal Required'
+                          : 'Document Expiry Reminder',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13,
+                        color: _complianceStatus == 'expired'
+                            ? AppTheme.danger
+                            : const Color(0xFF92400E),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    ..._alerts.map(
+                      (a) => Text(
+                        '• ${a['message'] ?? '${a['label']} (${a['expiry']})'}',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -364,6 +414,26 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
             );
           }),
           const SizedBox(height: 10),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _backgroundGpsConsent,
+            title: const Text(
+              'Allow Live Trip GPS Sharing',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+            ),
+            subtitle: const Text(
+              'Disclosure: GPS is sent only while this app is active on duty so Admin & customers can track your assigned cab.',
+              style: TextStyle(fontSize: 11),
+            ),
+            onChanged: (v) async {
+              setState(() => _backgroundGpsConsent = v);
+              try {
+                await ref
+                    .read(driverRepositoryProvider)
+                    .updateProfile({'backgroundGpsConsent': v});
+              } catch (_) {}
+            },
+          ),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             value: _kycAiConsent,

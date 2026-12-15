@@ -50,6 +50,7 @@ class Driver(models.Model):
     ai_verification_report = models.JSONField(default=dict, blank=True)
     ai_verified_at = models.DateTimeField(null=True, blank=True)
     kyc_ai_consent = models.BooleanField(default=False)
+    background_gps_consent = models.BooleanField(default=False)
 
     # Onboarding Status & Admin Review
     onboarding_step = models.IntegerField(default=1)
@@ -190,5 +191,41 @@ class Booking(models.Model):
 
     def __str__(self):
         return f"Booking {self.booking_id} - {self.lead.customer_name}"
+
+
+class AdminActivityLog(models.Model):
+    actor_username = models.CharField(max_length=150)
+    action = models.CharField(max_length=80)
+    target_type = models.CharField(max_length=60, default='')
+    target_id = models.CharField(max_length=80, blank=True, default='')
+    details = models.TextField(blank=True, default='')
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Admin Activity Log'
+        verbose_name_plural = 'Admin Activity Logs'
+
+
+class AppNotification(models.Model):
+    ROLE_CHOICES = [
+        ('customer', 'Customer'),
+        ('driver', 'Driver'),
+        ('admin', 'Admin'),
+    ]
+    recipient_role = models.CharField(max_length=20, choices=ROLE_CHOICES)
+    recipient_id = models.IntegerField(null=True, blank=True)
+    booking = models.ForeignKey(Booking, null=True, blank=True, on_delete=models.CASCADE, related_name='notifications')
+    event_type = models.CharField(max_length=60)
+    title = models.CharField(max_length=160)
+    message = models.TextField()
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'App Notification'
+        verbose_name_plural = 'App Notifications'
 
 
