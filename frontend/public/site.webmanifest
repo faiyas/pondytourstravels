@@ -1,0 +1,26 @@
+{
+  "name": "Pondy Tours & Travels",
+  "short_name": "Pondy Tours",
+  "description": "Book Pondicherry to Chennai, Bangalore, Coimbatore and Madurai outstation taxi rides 24/7.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/icon-48x48.png",
+      "sizes": "48x48",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/images/logo/dark.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

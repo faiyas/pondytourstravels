@@ -155,6 +155,32 @@ function renderPage(page) {
     `<meta name="twitter:description" content="${description}" />`,
   );
 
+  const seoShell = `<div id="root">
+      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:960px;margin:0 auto;padding:24px;color:#0f172a">
+        <header style="display:flex;align-items:center;gap:12px;margin-bottom:20px">
+          <img src="/icon-192x192.png" alt="Pondy Tours &amp; Travels Logo" width="56" height="56" />
+          <div>
+            <strong>Pondy Tours &amp; Travels</strong>
+            <p style="margin:2px 0;font-size:14px;color:#475569">24/7 Pondicherry Outstation Taxi Service • +91 63740 70342 / +91 90252 32453</p>
+          </div>
+        </header>
+        <main>
+          <h1>${title}</h1>
+          <p>${description}</p>
+          <p>Serving Puducherry, Chennai, Bangalore, Coimbatore, Madurai, Vellore and South India with Sedan, Ertiga, Innova and Innova Crysta cabs.</p>
+          <nav aria-label="Popular Taxi Routes">
+            <a href="/routes/pondicherry-to-chennai-taxi">Pondicherry to Chennai Taxi</a> |
+            <a href="/routes/chennai-to-pondicherry-taxi">Chennai to Pondicherry Taxi</a> |
+            <a href="/routes/pondicherry-to-bangalore-taxi">Pondicherry to Bangalore Taxi</a> |
+            <a href="/pricing">Outstation Cab Pricing</a> |
+            <a href="/contact">Contact Dispatch</a>
+          </nav>
+        </main>
+      </div>
+    </div>`;
+
+  html = html.replace(/<div id="root"><\/div>/, seoShell);
+
   return html;
 }
 
