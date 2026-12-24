@@ -67,8 +67,8 @@ export default function PrivacyPolicy() {
             </h1>
             <p className="text-sm text-muted-foreground font-semibold mt-1">
               Effective Date: May 18, 2026 • Website:{" "}
-              <a href="https://pondytourstravels.com/" className="text-primary hover:underline font-bold">
-                https://pondytourstravels.com/
+              <a href="https://www.pondytourstravels.co.in/" className="text-primary hover:underline font-bold">
+                https://www.pondytourstravels.co.in/
               </a>
             </p>
           </div>

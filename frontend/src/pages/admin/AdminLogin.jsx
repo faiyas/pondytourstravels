@@ -55,7 +55,7 @@ export default function AdminLogin() {
         className="absolute inset-0 bg-cover bg-center pointer-events-none opacity-20 dark:opacity-10"
         style={{ backgroundImage: `url('/assets/booking-bg.jpg')` }}
       />
-      <div className="absolute inset-0 bg-gradient-to-b from-background/90 via-background to-background" />
+      <div className="absolute inset-0 bg-gradient-to-b from-background/90 via-background to-background pointer-events-none" />
 
       <div className="relative z-10 w-full max-w-md">
         {/* Return to website */}
@@ -137,7 +137,7 @@ export default function AdminLogin() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full mt-2 bg-gradient-to-r from-primary to-primary/90 hover:from-primary/95 hover:to-primary text-primary-foreground font-black py-3.5 rounded-xl shadow-lg hover:shadow-xl btn-3d transition-all flex items-center justify-center gap-2 text-sm disabled:opacity-50"
+              className="w-full mt-2 bg-gradient-to-r from-primary to-primary/90 hover:from-primary/95 hover:to-primary text-primary-foreground font-black py-3.5 rounded-xl shadow-lg hover:shadow-xl btn-3d transition-all flex items-center justify-center gap-2 text-sm disabled:opacity-50 touch-manipulation cursor-pointer"
             >
               {loading ? (
                 <span className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" />

@@ -397,7 +397,7 @@ export default function AdminDashboard() {
   const handleSearchCustomers = useCallback(async (q = "") => {
     setLoadingCustomers(true);
     const list = await fetchAdminCustomers(q);
-    setCustomerAccounts(list);
+    setCustomerAccounts(Array.isArray(list) ? list : Array.isArray(list?.customers) ? list.customers : []);
     setLoadingCustomers(false);
   }, []);
 
@@ -436,14 +436,14 @@ export default function AdminDashboard() {
   const loadLeads = useCallback(async () => {
     setLoadingLeads(true);
     const data = await fetchAdminLeads(leadStatusFilter, leadSearch, leadSourceFilter);
-    setLeads(data);
+    setLeads(Array.isArray(data) ? data : []);
     setLoadingLeads(false);
   }, [leadStatusFilter, leadSearch, leadSourceFilter]);
 
   const loadBookings = useCallback(async () => {
     setLoadingBookings(true);
     const data = await fetchAdminBookings(bookingStatusFilter, bookingSourceFilter, bookingDateFilter);
-    const sanitized = (data || []).map((b) => {
+    const sanitized = (Array.isArray(data) ? data : []).map((b) => {
       const base = roundVal(b.baseFare ?? b.actualFare ?? b.estimatedFare ?? 0);
       const allowance = roundVal(b.driverAllowance ?? 0);
       const toll = roundVal(b.tollCharges ?? 0);
@@ -519,7 +519,7 @@ export default function AdminDashboard() {
   const loadActivityLogs = useCallback(async () => {
     setLoadingActivityLogs(true);
     const data = await fetchAdminActivityLogs();
-    setActivityLogs(data || []);
+    setActivityLogs(Array.isArray(data) ? data : Array.isArray(data?.logs) ? data.logs : []);
     setLoadingActivityLogs(false);
   }, []);
 
@@ -682,7 +682,7 @@ ${b.adminNotes ? `\n📝 *Special Driver Instructions:* ${b.adminNotes}` : ""}
 ━━━━━━━━━━━━━━━━━━━━━━
 *Pondy Tours & Travels Dispatch Desk*
 📞 24/7 Helpline: +91 90252 32453
-🌐 pondytourstravels.com`;
+🌐 www.pondytourstravels.co.in`;
 
     trackAnalyticsEvent("admin_driver_whatsapp_dispatch", "/admin", {
       booking_id: b.bookingId,
@@ -731,7 +731,7 @@ ${toll > 0 ? `• Toll Charges: ₹${toll.toLocaleString("en-IN")}\n` : ""}${oth
 ━━━━━━━━━━━━━━━━━━━━━━
 Have a pleasant and safe journey with us!
 📞 24/7 Helpline: +91 90252 32453
-🌐 pondytourstravels.com`;
+🌐 www.pondytourstravels.co.in`;
 
     trackAnalyticsEvent("admin_customer_whatsapp_dispatch", "/admin", {
       booking_id: b.bookingId,
@@ -1352,18 +1352,18 @@ Have a pleasant and safe journey with us!
     <div className="min-h-screen bg-background flex flex-col text-foreground font-sans antialiased">
       {/* Top Navbar - Sticky & Clean */}
       <header className="bg-card border-b border-border sticky top-0 z-40 shadow-sm backdrop-blur-md">
-        <div className="container mx-auto px-3 sm:px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="container mx-auto px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <img
               src="/images/logo/light.png?v=2"
               alt="Pondy Tours Logo"
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover shadow-sm shrink-0"
+              className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover shadow-sm shrink-0"
             />
-            <div>
-              <h1 className="text-sm sm:text-base font-black uppercase tracking-tight text-foreground flex items-center gap-1.5 sm:gap-2">
-                <span>Pondy Tours</span>
-                <span className="text-primary text-[10px] sm:text-xs px-2 py-0.5 bg-primary/10 rounded-full font-bold">
-                  Admin Portal
+            <div className="min-w-0">
+              <h1 className="text-xs sm:text-base font-black uppercase tracking-tight text-foreground flex items-center gap-1.5 sm:gap-2 truncate">
+                <span className="truncate">Pondy Tours</span>
+                <span className="text-primary text-[9px] sm:text-xs px-1.5 sm:px-2 py-0.5 bg-primary/10 rounded-full font-bold shrink-0">
+                  Admin
                 </span>
               </h1>
               <p className="text-[10px] text-muted-foreground font-semibold hidden sm:block">
@@ -1372,11 +1372,11 @@ Have a pleasant and safe journey with us!
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={handleEnterDriveMode}
-              className="inline-flex items-center gap-1.5 text-xs font-black bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 px-3 py-1.5 rounded-lg border border-indigo-500/25 transition-colors"
+              className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-black bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 px-2.5 sm:px-3 py-1.5 rounded-lg border border-indigo-500/25 transition-colors touch-manipulation"
               title="Switch into Owner-Driver Mode without logging out"
             >
               <Car className="w-3.5 h-3.5" />
@@ -3100,7 +3100,7 @@ Have a pleasant and safe journey with us!
                   Search
                 </button>
               </div>
-              {customerAccounts.length > 0 && (
+              {Array.isArray(customerAccounts) && customerAccounts.length > 0 && (
                 <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                   {customerAccounts.map((c) => (
                     <div
@@ -3146,7 +3146,7 @@ Have a pleasant and safe journey with us!
                   {loadingActivityLogs ? "Loading..." : "Refresh"}
                 </button>
               </div>
-              {activityLogs.length === 0 ? (
+              {!Array.isArray(activityLogs) || activityLogs.length === 0 ? (
                 <p className="text-xs text-muted-foreground font-semibold">No recent admin audit events recorded yet.</p>
               ) : (
                 <div className="space-y-2 max-h-72 overflow-y-auto pr-1">

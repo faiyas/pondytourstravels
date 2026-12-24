@@ -892,10 +892,12 @@ export async function fetchAdminCustomers(search = "") {
   try {
     const url = new URL(`${API_BASE}/api/admin/customers/`, window.location.origin);
     if (search) url.searchParams.set("search", search);
-    const res = await fetch(url.toString(), { headers: getAuthHeaders() });
-    return await res.json();
-  } catch (err) {
-    return { success: false, customers: [], error: err.message };
+    const res = await safeFetch(url.toString(), { headers: getAuthHeaders() });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.customers) ? data.customers : [];
+  } catch {
+    return [];
   }
 }
 
@@ -954,9 +956,11 @@ export async function fetchAdminActivityLogs() {
     const res = await safeFetch(`${API_BASE}/api/admin/activity-logs/`, {
       headers: getAuthHeaders(),
     });
-    return await res.json();
-  } catch (err) {
-    return { success: false, logs: [], error: err.message };
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.logs) ? data.logs : [];
+  } catch {
+    return [];
   }
 }
 

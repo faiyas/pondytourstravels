@@ -10,7 +10,7 @@ export default function NotificationBell({ role }) {
   const load = useCallback(async () => {
     const res = await fetchNotifications(role);
     if (res?.success) {
-      setItems(res.notifications || []);
+      setItems(Array.isArray(res.notifications) ? res.notifications : []);
       setUnread(res.unreadCount || 0);
     }
   }, [role]);
@@ -24,7 +24,7 @@ export default function NotificationBell({ role }) {
   const handleMarkAll = async () => {
     await markNotificationsRead(role);
     setUnread(0);
-    setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setItems((prev) => (Array.isArray(prev) ? prev : []).map((n) => ({ ...n, isRead: true })));
   };
 
   return (
