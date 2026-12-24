@@ -14,7 +14,7 @@ class NotificationsBellButton extends ConsumerStatefulWidget {
 }
 
 class _NotificationsBellButtonState
-    extends ConsumerState<NotificationsBellButton> {
+    extends ConsumerState<NotificationsBellButton> with WidgetsBindingObserver {
   List<Map<String, dynamic>> _items = [];
   int _unreadCount = 0;
   Timer? _pollTimer;
@@ -22,14 +22,32 @@ class _NotificationsBellButtonState
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
+    _startPolling();
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(seconds: 25), (_) {
       _refresh();
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+      _startPolling();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     super.dispose();
   }

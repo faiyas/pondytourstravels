@@ -1,0 +1,4 @@
+-keepattributes *Annotation*
+-dontwarn javax.annotation.**
+-dontwarn org.slf4j.**
+-keep class com.pondy.tours.** { *; }

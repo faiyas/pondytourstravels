@@ -14,7 +14,7 @@ class AdminLiveMapScreen extends ConsumerStatefulWidget {
   ConsumerState<AdminLiveMapScreen> createState() => _AdminLiveMapScreenState();
 }
 
-class _AdminLiveMapScreenState extends ConsumerState<AdminLiveMapScreen> {
+class _AdminLiveMapScreenState extends ConsumerState<AdminLiveMapScreen> with WidgetsBindingObserver {
   final MapController _mapCtrl = MapController();
   Timer? _pollTimer;
   bool _loading = true;
@@ -26,12 +26,30 @@ class _AdminLiveMapScreenState extends ConsumerState<AdminLiveMapScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadLocations();
+    _startPolling();
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _loadLocations(silent: true));
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadLocations(silent: true);
+      _startPolling();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     super.dispose();
   }

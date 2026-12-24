@@ -20,6 +20,8 @@ class BrandLogo extends StatelessWidget {
           'assets/images/logo.png',
           width: size,
           height: size,
+          cacheWidth: (size * 3).round(),
+          cacheHeight: (size * 3).round(),
           fit: BoxFit.cover,
         ),
       ),

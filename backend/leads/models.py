@@ -63,6 +63,11 @@ class Lead(models.Model):
         ordering = ['-created_at']
         verbose_name = 'Customer Enquiry'
         verbose_name_plural = 'Customer Enquiries'
+        indexes = [
+            models.Index(fields=['travel_date', 'status']),
+            models.Index(fields=['source', '-created_at']),
+            models.Index(fields=['customer_phone']),
+        ]
 
     def __str__(self):
         return f"Lead #{self.id} - {self.customer_name} ({self.pickup} to {self.drop})"

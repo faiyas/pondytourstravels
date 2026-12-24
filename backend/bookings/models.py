@@ -188,6 +188,10 @@ class Booking(models.Model):
         ordering = ['-created_at']
         verbose_name = 'Booking Voucher'
         verbose_name_plural = 'Booking Vouchers'
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['driver', 'status']),
+        ]
 
     def __str__(self):
         return f"Booking {self.booking_id} - {self.lead.customer_name}"
@@ -206,6 +210,10 @@ class AdminActivityLog(models.Model):
         ordering = ['-created_at']
         verbose_name = 'Admin Activity Log'
         verbose_name_plural = 'Admin Activity Logs'
+        indexes = [
+            models.Index(fields=['-created_at']),
+            models.Index(fields=['action', '-created_at']),
+        ]
 
 
 class AppNotification(models.Model):
@@ -227,5 +235,8 @@ class AppNotification(models.Model):
         ordering = ['-created_at']
         verbose_name = 'App Notification'
         verbose_name_plural = 'App Notifications'
+        indexes = [
+            models.Index(fields=['recipient_role', 'recipient_id', 'is_read', '-created_at']),
+        ]
 
 

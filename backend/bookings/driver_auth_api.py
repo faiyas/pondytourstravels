@@ -444,38 +444,44 @@ def driver_duties_list(request):
 
     # Find active/completed bookings assigned to this driver by Booking status (excludes cancelled/unconfirmed)
     clean_p = clean_phone(driver.phone)
-    assigned_bookings = Booking.objects.filter(
-        status__in=['confirmed', 'driver_assigned', 'in_progress', 'completed']
-    ).select_related('lead').order_by('-created_at')
+    duty_filter = Q(driver=driver)
+    if len(clean_p) >= 10:
+        duty_filter |= Q(driver_phone__endswith=clean_p)
+    assigned_bookings = (
+        Booking.objects.filter(
+            duty_filter,
+            status__in=['confirmed', 'driver_assigned', 'in_progress', 'completed'],
+        )
+        .select_related('lead', 'driver')
+        .order_by('-created_at')[:200]
+    )
 
     matching_duties = []
     for b in assigned_bookings:
-        is_assigned = (b.driver_id == driver.id) or (b.driver_phone and clean_phone(b.driver_phone) == clean_p)
-        if is_assigned:
-            billing = get_booking_billing_snapshot(b)
-            matching_duties.append({
-                'id': b.id,
-                'bookingId': b.booking_id,
-                'customerName': b.lead.customer_name,
-                'customerPhone': b.lead.customer_phone,
-                'pickup': b.lead.pickup,
-                'drop': b.lead.drop,
-                'optionalStops': getattr(b.lead, 'optional_stops', None),
-                'tripType': b.lead.trip_type,
-                'travelDate': str(b.lead.travel_date),
-                'preferredTime': str(b.lead.preferred_time),
-                'returnDate': str(b.lead.return_date) if getattr(b.lead, 'return_date', None) else None,
-                'returnTime': str(b.lead.return_time) if getattr(b.lead, 'return_time', None) else None,
-                'vehicleType': b.lead.vehicle_type,
-                'passengerCount': getattr(b.lead, 'passenger_count', 1),
-                'luggageInfo': getattr(b.lead, 'luggage_info', None),
-                'vehicleNumber': b.vehicle_number or driver.vehicle_number,
-                'status': b.status,
-                'adminNotes': b.admin_notes,
-                'startedAt': b.started_at.isoformat() if getattr(b, 'started_at', None) else None,
-                'completedAt': b.completed_at.isoformat() if getattr(b, 'completed_at', None) else None,
-                **billing,
-            })
+        billing = get_booking_billing_snapshot(b)
+        matching_duties.append({
+            'id': b.id,
+            'bookingId': b.booking_id,
+            'customerName': b.lead.customer_name,
+            'customerPhone': b.lead.customer_phone,
+            'pickup': b.lead.pickup,
+            'drop': b.lead.drop,
+            'optionalStops': getattr(b.lead, 'optional_stops', None),
+            'tripType': b.lead.trip_type,
+            'travelDate': str(b.lead.travel_date),
+            'preferredTime': str(b.lead.preferred_time),
+            'returnDate': str(b.lead.return_date) if getattr(b.lead, 'return_date', None) else None,
+            'returnTime': str(b.lead.return_time) if getattr(b.lead, 'return_time', None) else None,
+            'vehicleType': b.lead.vehicle_type,
+            'passengerCount': getattr(b.lead, 'passenger_count', 1),
+            'luggageInfo': getattr(b.lead, 'luggage_info', None),
+            'vehicleNumber': b.vehicle_number or driver.vehicle_number,
+            'status': b.status,
+            'adminNotes': b.admin_notes,
+            'startedAt': b.started_at.isoformat() if getattr(b, 'started_at', None) else None,
+            'completedAt': b.completed_at.isoformat() if getattr(b, 'completed_at', None) else None,
+            **billing,
+        })
 
     return Response({
         'success': True,

@@ -149,7 +149,13 @@ class _AdminFleetScreenState extends ConsumerState<AdminFleetScreen> {
                         children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(10),
-                            child: Image.memory(bytes, width: 92, height: 70, fit: BoxFit.cover),
+                            child: Image.memory(
+                              bytes,
+                              width: 92,
+                              height: 70,
+                              cacheWidth: 280,
+                              fit: BoxFit.cover,
+                            ),
                           ),
                           Text(e.key, style: const TextStyle(fontSize: 9)),
                         ],
