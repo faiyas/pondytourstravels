@@ -18,10 +18,32 @@ function readRawBody(req) {
 export default async function handler(req, res) {
   const backendOrigin = (process.env.BACKEND_API_URL || DEFAULT_BACKEND_ORIGIN).replace(/\/+$/, '');
   const incomingUrl = new URL(req.url, 'https://localhost');
-  const targetUrl = `${backendOrigin}${incomingUrl.pathname}${incomingUrl.search}`;
+
+  const proxyPath = incomingUrl.searchParams.get('__proxy_path');
+  let upstreamPath;
+  if (proxyPath !== null) {
+    incomingUrl.searchParams.delete('__proxy_path');
+    const cleaned = proxyPath.replace(/^\/+/, '');
+    upstreamPath = cleaned
+      ? `/api/${cleaned.endsWith('/') ? cleaned : `${cleaned}/`}`
+      : '/api/';
+  } else {
+    upstreamPath = incomingUrl.pathname;
+  }
+
+  const qs = incomingUrl.searchParams.toString();
+  const targetUrl = `${backendOrigin}${upstreamPath}${qs ? `?${qs}` : ''}`;
 
   const forwardHeaders = {};
-  for (const header of ['authorization', 'content-type', 'accept', 'driver-token', 'customer-token', 'x-driver-token', 'x-customer-token']) {
+  for (const header of [
+    'authorization',
+    'content-type',
+    'accept',
+    'driver-token',
+    'customer-token',
+    'x-driver-token',
+    'x-customer-token',
+  ]) {
     if (req.headers[header]) {
       forwardHeaders[header] = req.headers[header];
     }
