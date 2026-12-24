@@ -3,10 +3,10 @@
  * Connects the React Frontend to the Django REST Backend
  */
 
-const API_BASE = 
+const API_BASE =
   (import.meta.env.VITE_API_BASE_URL && import.meta.env.VITE_API_BASE_URL.trim() !== "")
     ? import.meta.env.VITE_API_BASE_URL.replace(/\/+$/, "")
-    : "https://8001-agq5qlr2uletnjyzudtddvxrdq.instabox.tech";
+    : "";
 
 /**
  * Emit global server/database connection error event for ServerErrorModal
@@ -32,14 +32,13 @@ async function safeFetch(url, options = {}) {
       } catch {
         // non-JSON 502/503 HTML response
       }
-      emitServerError({ status: res.status, message: msg, endpoint: url });
+      emitServerError({ status: res.status, message: msg });
     }
     return res;
   } catch (err) {
     emitServerError({
       status: "OFFLINE",
       message: "Unable to connect to Pondy Tours Server. Please check your internet connection or contact Admin.",
-      endpoint: url,
     });
     throw err;
   }

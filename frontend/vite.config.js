@@ -11,6 +11,12 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    host: true
-  }
+    host: true,
+    proxy: {
+      '/api': {
+        target: process.env.BACKEND_API_URL || 'https://8001-agq5qlr2uletnjyzudtddvxrdq.instabox.tech',
+        changeOrigin: true,
+      },
+    },
+  },
 });

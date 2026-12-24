@@ -98,6 +98,14 @@ MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 CORS_ALLOW_ALL_ORIGINS = os.getenv('CORS_ALLOW_ALL_ORIGINS', 'True') == 'True'
+CORS_ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv(
+        'CORS_ALLOWED_ORIGINS',
+        'https://www.pondytourstravels.co.in,https://pondytourstravels.co.in,https://pondytourstravels.vercel.app',
+    ).split(',')
+    if o.strip()
+]
 CORS_ALLOW_CREDENTIALS = True
 
 from corsheaders.defaults import default_headers
@@ -109,8 +117,11 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
     'x-customer-token',
 ]
 
-# CSRF Trusted Origins for HTTPS Proxies & Instabox Domains
+# CSRF Trusted Origins for HTTPS Proxies, Instabox & Custom Domains
 CSRF_TRUSTED_ORIGINS = [
+    'https://www.pondytourstravels.co.in',
+    'https://pondytourstravels.co.in',
+    'https://pondytourstravels.vercel.app',
     'https://*.instabox.tech',
     'https://*.instabox.sh',
     'http://127.0.0.1:8001',
@@ -124,9 +135,15 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 100,
-    'DEFAULT_RENDERER_CLASSES': [
-        'rest_framework.renderers.JSONRenderer',
-        'rest_framework.renderers.BrowsableAPIRenderer',
-    ],
+    'DEFAULT_RENDERER_CLASSES': (
+        [
+            'rest_framework.renderers.JSONRenderer',
+            'rest_framework.renderers.BrowsableAPIRenderer',
+        ]
+        if DEBUG
+        else [
+            'rest_framework.renderers.JSONRenderer',
+        ]
+    ),
 }
 
