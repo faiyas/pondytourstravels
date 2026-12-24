@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/config/app_theme.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../data/driver_repository.dart';
+import '../services/driver_location_service.dart';
 
 class DriverKycScreen extends ConsumerStatefulWidget {
   final VoidCallback? onSubmitted;
@@ -427,6 +428,7 @@ class _DriverKycScreenState extends ConsumerState<DriverKycScreen> {
             ),
             onChanged: (v) async {
               setState(() => _backgroundGpsConsent = v);
+              ref.read(driverLocationProvider.notifier).setBackgroundAllowed(v);
               try {
                 await ref
                     .read(driverRepositoryProvider)

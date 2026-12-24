@@ -23,7 +23,9 @@ class _DriverShellState extends ConsumerState<DriverShell> with WidgetsBindingOb
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Future.microtask(() {
-      ref.read(driverLocationProvider.notifier).startTracking();
+      final notifier = ref.read(driverLocationProvider.notifier);
+      notifier.syncBackgroundConsent();
+      notifier.startTracking();
     });
   }
 
@@ -32,8 +34,9 @@ class _DriverShellState extends ConsumerState<DriverShell> with WidgetsBindingOb
     final notifier = ref.read(driverLocationProvider.notifier);
     if (state == AppLifecycleState.resumed) {
       notifier.startTracking();
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
+    } else if (state == AppLifecycleState.paused) {
+      notifier.handleAppPaused();
+    } else if (state == AppLifecycleState.detached) {
       notifier.pauseTracking(markOffline: true);
     }
   }

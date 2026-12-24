@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-const SITE_URL = "https://pondytourstravels.vercel.app";
+const SITE_URL = "https://www.pondytourstravels.co.in";
 const DEFAULT_IMAGE = `${SITE_URL}/images/vehicle/innova-crysta.png`;
 const LOGO_IMAGE = `${SITE_URL}/images/logo/dark.png`;
 

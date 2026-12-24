@@ -6,6 +6,7 @@ import urllib.request
 from urllib.parse import quote
 from django.contrib.auth import authenticate
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.contrib.auth.hashers import make_password, check_password
 from rest_framework import status
@@ -620,6 +621,27 @@ def driver_duty_update_status(request, pk):
 # CUSTOMER AUTHENTICATION (MOBILE + PASSWORD - NO EMAIL DEPENDENCY)
 # ============================================================================
 
+def _link_customer_leads(customer, extra_phone=None):
+    """Attach unlinked historical Lead records matching customer phone to preserve continuity."""
+    try:
+        from leads.models import Lead
+        for raw_p in (customer.phone, extra_phone):
+            digits = clean_phone(raw_p or '')
+            if len(digits) >= 10:
+                Lead.objects.filter(customer__isnull=True, customer_phone__endswith=digits).update(customer=customer)
+    except Exception:
+        pass
+
+
+def _is_customer_booking_owner(booking, customer, phone_suffix):
+    lead = getattr(booking, 'lead', None)
+    if not lead:
+        return False
+    if lead.customer_id == customer.id:
+        return True
+    return bool(phone_suffix and lead.customer_phone and lead.customer_phone.endswith(phone_suffix))
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def customer_register(request):
@@ -658,6 +680,7 @@ def customer_register(request):
         session_token=session_token,
         last_login_at=timezone.now(),
     )
+    _link_customer_leads(customer)
 
     return Response({
         'success': True,
@@ -693,6 +716,7 @@ def customer_login(request):
     customer.session_token = session_token
     customer.last_login_at = timezone.now()
     customer.save(update_fields=['session_token', 'last_login_at'])
+    _link_customer_leads(customer)
 
     return Response({
         'success': True,
@@ -751,6 +775,7 @@ def customer_profile_manage(request):
             return Response({'success': False, 'error': 'Please enter a valid 10-digit mobile number.'}, status=status.HTTP_400_BAD_REQUEST)
         if Customer.objects.filter(phone__endswith=cleaned_p).exclude(pk=customer.pk).exists():
             return Response({'success': False, 'error': 'Another customer account already uses this mobile number.'}, status=status.HTTP_409_CONFLICT)
+        _link_customer_leads(customer, extra_phone=customer.phone)
         customer.phone = f"+91 {cleaned_p}"
 
     if 'email' in data:
@@ -760,6 +785,7 @@ def customer_profile_manage(request):
         customer.email = raw_email or None
 
     customer.save()
+    _link_customer_leads(customer)
     return Response({
         'success': True,
         'message': 'Profile updated successfully.',
@@ -833,8 +859,12 @@ def customer_bookings_list(request):
     if not customer:
         return Response({'success': False, 'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
 
+    from leads.models import Lead
     phone_suffix = clean_phone(customer.phone)
-    customer_leads = Lead.objects.filter(customer_phone__endswith=phone_suffix).select_related('booking').order_by('-created_at')
+    _link_customer_leads(customer)
+    customer_leads = Lead.objects.filter(
+        Q(customer=customer) | Q(customer_phone__endswith=phone_suffix)
+    ).select_related('booking').order_by('-created_at')
 
     trips = []
     for l in customer_leads:
@@ -909,7 +939,7 @@ def customer_cancel_booking(request, pk):
         except Booking.DoesNotExist:
             return Response({'success': False, 'error': 'Booking not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        if not booking.lead.customer_phone.endswith(phone_suffix):
+        if not _is_customer_booking_owner(booking, customer, phone_suffix):
             return Response({'success': False, 'error': 'Permission denied. This booking does not belong to your account.'}, status=status.HTTP_403_FORBIDDEN)
 
         if booking.status in ['completed', 'cancelled']:
@@ -957,7 +987,7 @@ def customer_submit_feedback(request, pk):
     except Booking.DoesNotExist:
         return Response({'success': False, 'error': 'Booking not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    if not booking.lead.customer_phone.endswith(phone_suffix):
+    if not _is_customer_booking_owner(booking, customer, phone_suffix):
         return Response({'success': False, 'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
     try:
@@ -1080,7 +1110,7 @@ def customer_track_driver(request, pk):
     except Booking.DoesNotExist:
         return Response({'success': False, 'error': 'Booking not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    if not booking.lead.customer_phone.endswith(phone_suffix):
+    if not _is_customer_booking_owner(booking, customer, phone_suffix):
         return Response({'success': False, 'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
     if booking.status not in ('driver_assigned', 'in_progress') or not booking.driver:
@@ -1212,6 +1242,7 @@ def unified_login(request):
 
         cust = Customer.objects.filter(phone__endswith=clean_p).first()
         if cust and check_password(password, cust.password_hash):
+            _link_customer_leads(cust)
             matches.append(_build_customer_auth_payload(cust))
 
     if not matches:

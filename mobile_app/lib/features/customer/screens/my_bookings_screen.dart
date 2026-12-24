@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,7 +43,7 @@ class _MyBookingsScreenState extends ConsumerState<MyBookingsScreen> {
   }
 
   Future<void> _trackDriverDialog(Map<String, dynamic> trip) async {
-    final track = await ref.read(customerRepositoryProvider).trackDriver(trip['id'] as int);
+    Map<String, dynamic> track = await ref.read(customerRepositoryProvider).trackDriver(trip['id'] as int);
     if (!mounted) return;
     if (track['canTrack'] != true) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -53,56 +54,90 @@ class _MyBookingsScreenState extends ConsumerState<MyBookingsScreen> {
       return;
     }
 
-    final point = LatLng(
-      (track['latitude'] as num).toDouble(),
-      (track['longitude'] as num).toDouble(),
-    );
+    final mapCtrl = MapController();
+    Timer? pollTimer;
 
-    showDialog(
+    await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Live Cab • ${track['vehicleNumber'] ?? ''}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Speed: ${track['speedKmh'] ?? 0} km/h'
-              '${track['accuracyMeters'] != null ? ' • Accuracy ±${track['accuracyMeters']}m' : ''}'
-              '${track['isStale'] == true ? ' • Signal >5m old' : ''}',
-              style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: 300,
-              height: 240,
-              child: FlutterMap(
-                options: MapOptions(initialCenter: point, initialZoom: 14),
-                children: [
-                  TileLayer(
-                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'com.pondy.tours',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          Future<void> refreshTrack() async {
+            try {
+              final next = await ref.read(customerRepositoryProvider).trackDriver(trip['id'] as int);
+              if (ctx.mounted && next['canTrack'] == true) {
+                setDlg(() => track = next);
+                mapCtrl.move(
+                  LatLng(
+                    (next['latitude'] as num).toDouble(),
+                    (next['longitude'] as num).toDouble(),
                   ),
-                  MarkerLayer(
-                    markers: [
-                      Marker(
-                        point: point,
-                        width: 48,
-                        height: 48,
-                        child: const Icon(Icons.local_taxi, color: AppTheme.primary, size: 32),
+                  14,
+                );
+              }
+            } catch (_) {}
+          }
+
+          pollTimer ??= Timer.periodic(const Duration(seconds: 10), (_) => refreshTrack());
+
+          final point = LatLng(
+            (track['latitude'] as num).toDouble(),
+            (track['longitude'] as num).toDouble(),
+          );
+
+          return AlertDialog(
+            title: Text('Live Cab • ${track['vehicleNumber'] ?? ''}'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Speed: ${track['speedKmh'] ?? 0} km/h'
+                  '${track['accuracyMeters'] != null ? ' • Accuracy ±${track['accuracyMeters']}m' : ''}'
+                  '${track['isStale'] == true ? ' • Signal >5m old' : ' • Live'}',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: 300,
+                  height: 240,
+                  child: FlutterMap(
+                    mapController: mapCtrl,
+                    options: MapOptions(initialCenter: point, initialZoom: 14),
+                    children: [
+                      TileLayer(
+                        urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.pondy.tours',
+                      ),
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: point,
+                            width: 48,
+                            height: 48,
+                            child: const Icon(Icons.local_taxi, color: AppTheme.primary, size: 32),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-        ],
+            actions: [
+              TextButton.icon(
+                onPressed: refreshTrack,
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Refresh'),
+              ),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ],
+          );
+        },
       ),
-    );
+    ).whenComplete(() {
+      pollTimer?.cancel();
+      pollTimer = null;
+    });
   }
 
   Future<void> _cancelTripDialog(Map<String, dynamic> trip) async {

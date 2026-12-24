@@ -7,7 +7,10 @@ import {
   getPricingMatrix, 
   trackAnalyticsEvent,
   isCustomerLoggedIn,
-  getCustomerUser
+  getCustomerUser,
+  searchLocationPlaces,
+  reverseGeocodeLocation,
+  calculateRouteDistance,
 } from "../api";
 import { 
   MapPin, 
@@ -29,7 +32,6 @@ import {
   Luggage
 } from "lucide-react";
 
-const GEOAPIFY_API_KEY = "0ee5cc5556904294a1c55cf28dbf98a5";
 const POPULAR_ROUTES = ["Chennai", "Bangalore", "Coimbatore", "Madurai"];
 
 export default function BookingForm() {
@@ -99,6 +101,7 @@ export default function BookingForm() {
   const pickupCoords = useRef(null);
   const dropCoords = useRef(null);
   const appliedRouteRef = useRef("");
+  const suggestTimerRef = useRef(null);
   
   const pickupRef = useRef(null);
   const dropRef = useRef(null);
@@ -119,30 +122,28 @@ export default function BookingForm() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Fetch Location Suggestions from Geoapify
-  const fetchSuggestions = async (text, isPickup) => {
-    if (text.length < 3) {
+  // Fetch Location Suggestions via backend proxy (no client-side API key exposure)
+  const fetchSuggestions = (text, isPickup) => {
+    if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+    const trimmed = String(text || "").trim();
+    if (trimmed.length < 2) {
       if (isPickup) setPickupSuggestions([]);
       else setDropSuggestions([]);
       return;
     }
 
-    try {
-      const response = await fetch(
-        `https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(
-          text
-        )}&apiKey=${GEOAPIFY_API_KEY}&limit=5&filter=countrycode:in`
-      );
-      const data = await response.json();
-      
-      if (isPickup) {
-        setPickupSuggestions(data.features || []);
-      } else {
-        setDropSuggestions(data.features || []);
+    suggestTimerRef.current = setTimeout(async () => {
+      try {
+        const list = await searchLocationPlaces(trimmed);
+        if (isPickup) {
+          setPickupSuggestions(list);
+        } else {
+          setDropSuggestions(list);
+        }
+      } catch (error) {
+        console.error("Error fetching suggestions:", error);
       }
-    } catch (error) {
-      console.error("Error fetching suggestions:", error);
-    }
+    }, 300);
   };
 
   const handleInputChange = (field, value) => {
@@ -183,34 +184,26 @@ export default function BookingForm() {
     }
   };
 
-  const handleSuggestionSelect = async (feature, isPickup) => {
-    const name = feature.properties.formatted;
-    let coords = feature.geometry.coordinates; // [lon, lat]
-
-    // Geoapify Autocomplete sometimes returns the center of a state (e.g. Puducherry UT) instead of the city.
-    // To ensure accuracy, we dynamically fetch the precise location via the Search API, which correctly resolves cities.
-    if (feature.properties.result_type === "state" || name.toLowerCase().includes("pudu") || name.toLowerCase().includes("pondi")) {
-      const accurate = await geocodeAddress(name);
-      if (accurate) {
-        coords = [accurate.lon, accurate.lat];
-      }
-    }
+  const handleSuggestionSelect = async (item, isPickup) => {
+    const name = item.label || item.properties?.formatted || "";
+    const lat = Number(item.lat ?? item.geometry?.coordinates?.[1]);
+    const lon = Number(item.lon ?? item.geometry?.coordinates?.[0]);
 
     if (isPickup) {
       setFormData((prev) => ({ ...prev, pickup: name }));
-      pickupCoords.current = { lat: coords[1], lon: coords[0] };
+      pickupCoords.current = Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
       setPickupSuggestions([]);
       setShowPickupMenu(false);
     } else {
       setFormData((prev) => ({ ...prev, drop: name }));
-      dropCoords.current = { lat: coords[1], lon: coords[0] };
+      dropCoords.current = Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
       setDropSuggestions([]);
       setShowDropMenu(false);
     }
     toast.success(`${isPickup ? "Pickup" : "Drop"} location selected!`);
   };
 
-  // Auto-fetch current GPS pickup location and reverse geocode
+  // Auto-fetch current GPS pickup location and reverse geocode via backend
   const handleUseCurrentLocation = () => {
     if (!("geolocation" in navigator)) {
       toast.error("Location is not supported on this browser.");
@@ -222,20 +215,9 @@ export default function BookingForm() {
         const { latitude, longitude } = pos.coords;
         let formattedAddress = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
         try {
-          const geoRes = await fetch(
-            `https://api.geoapify.com/v1/geocode/reverse?lat=${latitude}&lon=${longitude}&apiKey=${GEOAPIFY_API_KEY}`
-          );
-          const geoData = await geoRes.json();
-          if (geoData?.features?.[0]?.properties?.formatted) {
-            formattedAddress = geoData.features[0].properties.formatted;
-          }
-        } catch {
-          try {
-            const nomRes = await fetch(`/api/location/reverse/?lat=${latitude}&lon=${longitude}`);
-            const nomData = await nomRes.json();
-            if (nomData?.address) formattedAddress = nomData.address;
-          } catch {}
-        }
+          const nomData = await reverseGeocodeLocation(latitude, longitude);
+          if (nomData?.address) formattedAddress = nomData.address;
+        } catch {}
         pickupCoords.current = { lat: latitude, lon: longitude };
         setFormData((prev) => ({ ...prev, pickup: formattedAddress }));
         setPickupSuggestions([]);
@@ -257,22 +239,15 @@ export default function BookingForm() {
     );
   };
 
-  // Helper to geocode string if coordinates are not set
+  // Helper to resolve location coordinates via backend search
   const geocodeAddress = async (address) => {
     try {
-      const res = await fetch(
-        `https://api.geoapify.com/v1/geocode/search?text=${encodeURIComponent(
-          address
-        )}&apiKey=${GEOAPIFY_API_KEY}&limit=1`
-      );
-      const data = await res.json();
-      if (data.features && data.features.length > 0) {
-        const coords = data.features[0].geometry.coordinates;
-        return { lat: coords[1], lon: coords[0] };
+      const list = await searchLocationPlaces(address);
+      if (list.length > 0 && list[0].lat != null && list[0].lon != null) {
+        return { lat: Number(list[0].lat), lon: Number(list[0].lon) };
       }
       return null;
-    } catch (e) {
-      console.error("Geocoding error:", e);
+    } catch {
       return null;
     }
   };
@@ -324,39 +299,20 @@ export default function BookingForm() {
 
     setCalculatingFare(true);
     try {
-      // 1. Geocode if coordinates are missing
-      if (!pickupCoords.current) {
-        const coords = await geocodeAddress(formData.pickup);
-        if (!coords) {
-          toast.error("Unable to find coordinates for pickup location.");
-          return false;
-        }
-        pickupCoords.current = coords;
-      }
-      if (!dropCoords.current) {
-        const coords = await geocodeAddress(formData.drop);
-        if (!coords) {
-          toast.error("Unable to find coordinates for drop location.");
-          return false;
-        }
-        dropCoords.current = coords;
-      }
+      const data = await calculateRouteDistance({
+        pickupLat: pickupCoords.current?.lat,
+        pickupLon: pickupCoords.current?.lon,
+        dropLat: dropCoords.current?.lat,
+        dropLon: dropCoords.current?.lon,
+        pickup: formData.pickup,
+        drop: formData.drop,
+      });
 
-      // 2. Fetch routing path distance from Geoapify
-      const lat1 = pickupCoords.current.lat;
-      const lon1 = pickupCoords.current.lon;
-      const lat2 = dropCoords.current.lat;
-      const lon2 = dropCoords.current.lon;
+      if (data?.success && Number(data.onewayDistanceKm) > 0) {
+        if (data.pickupCoords) pickupCoords.current = data.pickupCoords;
+        if (data.dropCoords) dropCoords.current = data.dropCoords;
 
-      const response = await fetch(
-        `https://api.geoapify.com/v1/routing?waypoints=${lat1},${lon1}|${lat2},${lon2}&mode=drive&apiKey=${GEOAPIFY_API_KEY}`
-      );
-      const data = await response.json();
-
-      if (data.features && data.features.length > 0) {
-        const distanceMeters = data.features[0].properties.distance;
-        const oneWayDistanceKm = distanceMeters / 1000;
-
+        const oneWayDistanceKm = Number(data.onewayDistanceKm);
         const tripDistanceKm = formData.tripType === "round" ? oneWayDistanceKm * 2 : oneWayDistanceKm;
 
         const vehicleConfig = pricingMatrix?.[formData.vehicleType];
@@ -364,48 +320,27 @@ export default function BookingForm() {
           toast.error("Live vehicle pricing is unavailable. Please retry or contact Admin.");
           return false;
         }
-        const minOnewayKm = Number(vehicleConfig.min_oneway_km ?? 0);
-        const minRoundKm = Number(vehicleConfig.min_roundtrip_km ?? 0);
-
-        if (formData.tripType === "oneway" && minOnewayKm > 0 && tripDistanceKm < minOnewayKm) {
-          setDistance("");
-          setEstimatedFare("");
-          toast.error(`One-way distance is less than the minimum limit (${minOnewayKm} km). Please contact us or change the locations.`, { duration: 6000 });
-          return false;
-        }
-
-        if (formData.tripType === "round" && minRoundKm > 0 && tripDistanceKm < minRoundKm) {
-          setDistance("");
-          setEstimatedFare("");
-          toast.error(`Round trip distance is less than the minimum limit (${minRoundKm} km). Please contact us or change the locations.`, { duration: 6000 });
-          return false;
-        }
-
-        if (!Number.isFinite(oneWayDistanceKm) || oneWayDistanceKm <= 0.1) {
-          setDistance("");
-          setEstimatedFare("");
-          toast.error("Route distance is 0 km. Please search again with a more specific pickup and drop location.");
-          return false;
-        }
+        const minOnewayKm = Number(vehicleConfig.min_oneway_km ?? 130);
+        const minRoundKm = Number(vehicleConfig.min_roundtrip_km ?? 250);
+        const minKm = formData.tripType === "round" ? minRoundKm : minOnewayKm;
+        const effectiveKm = Math.max(tripDistanceKm, minKm);
 
         const roundedDistance = Math.round(tripDistanceKm);
         setDistance(String(roundedDistance));
 
-        // 3. Compute Fare strictly from database vehicle pricing
-        const ratePerKm = Number(vehicleConfig.oneway_rate);
-        let driverAllowance = Number(vehicleConfig.driver_allowance);
-
-        if (oneWayDistanceKm > 400 && vehicleConfig.over_400km_allowance != null) {
-          driverAllowance += Number(vehicleConfig.over_400km_allowance);
+        // Canonical tariff preview matching backend compute_quoted_fare()
+        const ratePerKm = Number(
+          formData.tripType === "round"
+            ? (vehicleConfig.roundtrip_rate ?? vehicleConfig.oneway_rate)
+            : vehicleConfig.oneway_rate
+        );
+        let driverAllowance = Number(vehicleConfig.driver_allowance || 0);
+        if (effectiveKm >= 400 && vehicleConfig.over_400km_allowance != null) {
+          driverAllowance = Number(vehicleConfig.over_400km_allowance);
         }
 
-        let baseFare = oneWayDistanceKm * ratePerKm + driverAllowance;
-
-        if (formData.tripType === "round") {
-          baseFare = baseFare * 2;
-        }
-
-        const computedFare = String(Math.round(baseFare));
+        const totalFare = effectiveKm * ratePerKm + driverAllowance;
+        const computedFare = String(Math.round(totalFare));
         setEstimatedFare(computedFare);
 
         trackAnalyticsEvent("fare_calculate", location.pathname, {
@@ -414,13 +349,14 @@ export default function BookingForm() {
           fare: computedFare,
         });
 
+        const minNote = tripDistanceKm < minKm ? ` (min ${minKm} km billed)` : "";
         toast.success(
-          `Distance calculated: ${roundedDistance} km | Fare: ₹${Number(computedFare).toLocaleString('en-IN')}`,
+          `Distance calculated: ${roundedDistance} km${minNote} | Fare: ₹${Number(computedFare).toLocaleString('en-IN')}`,
           { duration: 5000 }
         );
         return true;
       } else {
-        toast.error("Unable to calculate driving route between these locations.");
+        toast.error(data?.error || "Unable to calculate driving route between these locations.");
         return false;
       }
     } catch (error) {
@@ -799,7 +735,7 @@ ${formData.requirements ? `Special Requirements: ${formData.requirements}` : ""}
                             className="w-full text-left px-4 py-3 text-sm font-semibold hover:bg-muted text-foreground border-b border-muted last:border-b-0 flex items-start gap-2.5"
                           >
                             <MapPin className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-                            <span>{item.properties.formatted}</span>
+                            <span>{item.label || item.properties?.formatted}</span>
                           </button>
                         ))}
                       </div>
@@ -834,7 +770,7 @@ ${formData.requirements ? `Special Requirements: ${formData.requirements}` : ""}
                             className="w-full text-left px-4 py-3 text-sm font-semibold hover:bg-muted text-foreground border-b border-muted last:border-b-0 flex items-start gap-2.5"
                           >
                             <MapPin className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-                            <span>{item.properties.formatted}</span>
+                            <span>{item.label || item.properties?.formatted}</span>
                           </button>
                         ))}
                       </div>

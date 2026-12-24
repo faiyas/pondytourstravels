@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const SITE_URL = "https://pondytourstravels.vercel.app";
+const SITE_URL = "https://www.pondytourstravels.co.in";
 const DIST_DIR = path.resolve("dist");
 
 const pages = [

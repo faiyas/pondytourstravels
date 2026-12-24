@@ -994,6 +994,61 @@ export async function markNotificationsRead(role, id = null) {
   }
 }
 
+export async function searchLocationPlaces(query) {
+  const q = String(query || "").trim();
+  if (q.length < 2) return [];
+  try {
+    const url = new URL(`${API_BASE}/api/location/search/`, window.location.origin);
+    url.searchParams.set("q", q);
+    const res = await safeFetch(url.toString());
+    const data = await res.json();
+    return Array.isArray(data?.suggestions) ? data.suggestions : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function reverseGeocodeLocation(lat, lon) {
+  try {
+    const url = new URL(`${API_BASE}/api/location/reverse/`, window.location.origin);
+    url.searchParams.set("lat", String(lat));
+    url.searchParams.set("lon", String(lon));
+    const res = await safeFetch(url.toString());
+    return await res.json();
+  } catch {
+    return { success: false };
+  }
+}
+
+export async function calculateRouteDistance({
+  pickupLat,
+  pickupLon,
+  dropLat,
+  dropLon,
+  pickup,
+  drop,
+} = {}) {
+  try {
+    const url = new URL(`${API_BASE}/api/location/route-distance/`, window.location.origin);
+    if (pickupLat != null && pickupLon != null) {
+      url.searchParams.set("pickupLat", String(pickupLat));
+      url.searchParams.set("pickupLon", String(pickupLon));
+    } else if (pickup) {
+      url.searchParams.set("pickup", String(pickup).trim());
+    }
+    if (dropLat != null && dropLon != null) {
+      url.searchParams.set("dropLat", String(dropLat));
+      url.searchParams.set("dropLon", String(dropLon));
+    } else if (drop) {
+      url.searchParams.set("drop", String(drop).trim());
+    }
+    const res = await safeFetch(url.toString());
+    return await res.json();
+  } catch {
+    return { success: false, error: "Unable to calculate driving distance right now." };
+  }
+}
+
 
 
 

@@ -94,7 +94,9 @@ def emit_booking_notification(event_type, booking=None, driver=None, actor=None,
             bid = booking.booking_id
             route = f"{booking.lead.pickup} -> {booking.lead.drop}"
             cust_phone = _clean_last10(booking.lead.customer_phone)
-            cust = Customer.objects.filter(phone__endswith=cust_phone).first() if cust_phone else None
+            cust = getattr(booking.lead, 'customer', None) or (
+                Customer.objects.filter(phone__endswith=cust_phone).first() if cust_phone else None
+            )
 
             if event_type == 'booking_created':
                 _create_notification(

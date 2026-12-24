@@ -347,6 +347,9 @@ class _BookRideScreenState extends ConsumerState<BookRideScreen> {
       return;
     }
     setState(() => _submitting = true);
+    if (_lastOnewayKm == null) {
+      await _calculateRouteDistance(silentIfIncomplete: true);
+    }
     final est = _calculateEstimate();
     try {
       final res = await ref.read(customerRepositoryProvider).createEnquiry({

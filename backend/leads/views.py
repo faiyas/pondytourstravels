@@ -5,7 +5,8 @@ from django.db import transaction
 from django.utils import timezone
 from datetime import datetime
 from .models import Lead
-from bookings.models import Booking
+from bookings.models import Booking, Customer
+from bookings.driver_auth_api import clean_phone, get_authenticated_customer
 from bookings.billing_utils import (
     PricingNotConfiguredError,
     compute_quoted_fare,
@@ -53,8 +54,15 @@ def create_lead(request):
             else:
                 base_fare, driver_allowance = split_initial_fare_and_allowance(est_fare, vehicle_type)
 
+        raw_phone = data.get('phone', '').strip()
+        phone_last10 = clean_phone(raw_phone)
+        linked_customer = get_authenticated_customer(request)
+        if not linked_customer and phone_last10:
+            linked_customer = Customer.objects.filter(phone__endswith=phone_last10).first()
+
         with transaction.atomic():
             lead = Lead.objects.create(
+                customer=linked_customer,
                 trip_type=quote['tripType'],
                 pickup=data.get('pickup', '').strip(),
                 drop=data.get('drop', '').strip(),

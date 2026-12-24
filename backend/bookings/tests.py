@@ -463,3 +463,51 @@ class PondyHardeningAndWorkflowTests(TestCase):
         body = csv_res.content.decode('utf-8')
         self.assertIn('******5555', body)
         self.assertNotIn('9444455555', body)
+
+    def test_customer_phone_change_preserves_booking_history_and_notifications(self):
+        reg = self.client.post(
+            '/api/customer/register/',
+            {
+                'name': 'Arjun',
+                'phone': '9555566666',
+                'password': 'Password123',
+                'confirmPassword': 'Password123',
+            },
+            format='json',
+        )
+        self.assertEqual(reg.status_code, status.HTTP_201_CREATED)
+        token = reg.data['token']
+
+        # Create booking with original phone
+        enq = self.client.post(
+            '/api/leads/enquiry/',
+            {
+                'tripType': 'oneway',
+                'pickup': 'Pondy',
+                'drop': 'Madurai',
+                'travelDate': '2026-12-28',
+                'preferredTime': '07:00 AM',
+                'vehicleType': 'sedan',
+                'distance': 220,
+                'fullName': 'Arjun',
+                'phone': '9555566666',
+            },
+            format='json',
+        )
+        self.assertEqual(enq.status_code, status.HTTP_201_CREATED)
+        bid = enq.data['bookingId']
+
+        # Customer updates phone number in profile
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
+        upd = self.client.patch(
+            '/api/customer/profile/',
+            {'phone': '9777788888'},
+            format='json',
+        )
+        self.assertEqual(upd.status_code, status.HTTP_200_OK)
+
+        # Past booking remains visible under Customer account via Lead.customer FK
+        trips_res = self.client.get('/api/customer/bookings/')
+        self.assertEqual(trips_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(trips_res.data['trips']), 1)
+        self.assertEqual(trips_res.data['trips'][0]['bookingId'], bid)

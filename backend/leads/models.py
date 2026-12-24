@@ -27,6 +27,13 @@ class Lead(models.Model):
     preferred_time = models.TimeField()
     vehicle_type = models.CharField(max_length=50)
 
+    customer = models.ForeignKey(
+        'bookings.Customer',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='leads',
+    )
     customer_name = models.CharField(max_length=200)
     customer_phone = models.CharField(max_length=30)
     customer_email = models.EmailField(blank=True, null=True)
